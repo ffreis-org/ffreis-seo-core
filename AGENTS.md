@@ -46,6 +46,24 @@ band, or a piece of reader-facing copy.
   prevent. It deliberately avoids `golang.org/x/net/html` — see the file
   header for why, inherited from the compiler.
 
+## The score is a declared metric
+
+`metrics/metrics.json` is the registry; `pkg/advisor` is its renderer. The Go
+side is a **projection** of the JSON, not a second copy — `make validate-metrics`
+gates the file and `pkg/advisor/registry_projection_test.go` gates the link:
+change `Default().MinSample` without changing `min_sample` and the build fails.
+Both directions of the coverage list are asserted, and every mapped scenario is
+checked against `go test -list` rather than a grep.
+
+`population` is `artifact-census` on all four metrics — these numbers describe
+submitted pages, not people. That value is **not yet on `main`** upstream; it is
+ffreis-platform-standards PR #115, and `metrics/SOURCE_COMMIT` records the branch
+pin. Re-vendor from `origin/main` once it merges.
+
+`docs/SCORING-BAR.md` holds the pre-registered bar for whether the scoring is any
+good — five falsifiable conditions, written before measuring, none yet evaluated.
+Record results there, failures included, rather than in a commit message.
+
 ## Consumer rewiring status
 
 - [ ] `ffreis-website-compiler` imports `pkg/conventions` pinned and deletes

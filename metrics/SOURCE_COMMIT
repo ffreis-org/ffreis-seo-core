@@ -1,0 +1,11 @@
+ffreis-platform-standards 86fb1e3ff0dd3490a2b54260466fa3c06fd969b0
+branch feat/metric-population-artifact-census (PR #115, NOT YET MERGED)
+
+metric-registry.schema.json and validate-metric-registry.py are vendored, not
+forked. The validator is dependency-free precisely so a consumer can keep it
+beside the schema, and this repo does because it publishes a number and must
+gate it locally.
+
+Pinned to a BRANCH because the artifact-census population this registry depends
+on is still in review upstream. Re-vendor from origin/main once #115 merges, and
+delete this paragraph when the pin is a tag.
