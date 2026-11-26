@@ -1,0 +1,68 @@
+# Agent Context
+
+**This repo:** `ffreis-seo-core` — the fleet's single Go library for SEO and
+structural site checks, plus the declared criteria that turn findings into a
+scored report. Consumed by `ffreis-website-compiler` (the CI gate),
+`ffreis-workflows-website` (the reusable workflow), and the SEO audit product.
+
+Read `README.md` first: it records what was lifted from where, the two defects
+the Python port fixed, and why there are two rule corpora.
+
+## The invariant this repo exists to hold
+
+A check and the number published from it must not drift apart. Four guards,
+all in `pkg/advisor`, and none is optional:
+
+1. `Registry.Validate` — internal soundness, including that an `Opportunity`
+   hedges and promises nothing.
+2. `Registry.ValidateAgainstChecks` — every check scores something, every
+   criterion is fed by a check that exists. **Run from a test with the live
+   check names.** Adding a check to `pkg/seorules` must fail the build until it
+   is either scored or explicitly declared unscored.
+3. `seorules.Assessed` — applicability is reported beside the checks, never
+   inferred from an empty finding list. A criterion nothing exercised leaves
+   the denominator; it does not earn full marks.
+4. Bands cover 0..1 in order.
+
+Bump `advisor.DefaultVersion` in the same commit as any edit to a weight, a
+band, or a piece of reader-facing copy.
+
+## Things that must not be "simplified" away
+
+- **`FreeReport` is a separate type, not a flag on `Report`.** The paid fields
+  must be structurally absent. Do not add `Fix`, `AskPrompt` or `Examples` to
+  `FreeHeadline`.
+- **`Discretionary` criteria carry weight 0 and `Validate` enforces it.** A
+  matter of taste that moves the score is how a report earns the reaction that
+  it does not understand the business.
+- **`seorules.Suite` refuses to build without a base URL.** Degrading the
+  canonical check to "looks like a URL" under the same name would pass a page
+  canonicalised to a staging host — the most consequential canonical defect
+  there is.
+- **`loader.FromZip` never extracts to disk**, and enforces size on bytes read
+  rather than on the zip header's claim.
+- **One tokenizer.** `pkg/htmlscan` is the only HTML parse in this module. A
+  second way to read a meta tag is the duplication this library exists to
+  prevent. It deliberately avoids `golang.org/x/net/html` — see the file
+  header for why, inherited from the compiler.
+
+## Consumer rewiring status
+
+- [ ] `ffreis-website-compiler` imports `pkg/conventions` pinned and deletes
+      `internal/{outputcheck,conventions,linkcheck,sitemap}`. Its public API is
+      unchanged, so this should verify as a no-op on its test suite.
+- [ ] `ffreis-workflows-website/.github/workflows/website-quality-seo.yml`
+      replaces its five Python heredocs with `seo check`.
+- [ ] `website-quality-live.yml` drops its duplicate copy.
+- [ ] The `TODO(consolidation)` in `pkg/seorules` — re-express the overlapping
+      conventions rules as adapters over the audit checks, *after* the compiler
+      is on this module.
+- [ ] `pkg/sitemap` coverage to 75%.
+
+## Development
+
+Fleet standards: hooks and CI consumed from `ffreis-platform-standards` /
+`ffreis-workflows-go` by pinned reference. `make setup` installs hooks,
+`make ci` runs the local gate. Go module path is
+`github.com/FelipeFuhr/ffreis-seo-core`; the repo is public because
+`ffreis-website-compiler` is public and imports it.

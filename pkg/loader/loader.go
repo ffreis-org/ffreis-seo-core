@@ -1,0 +1,352 @@
+// Package loader turns a built site into the Targets the engine audits.
+//
+// Three sources produce the same []Target, which is the reason the audit engine
+// needed no change to serve a product: a directory (what CI already has), a zip
+// archive (what someone uploads), and a crawl (what a URL gives). Only the
+// first two live here; a crawl needs a network and a browser, which this module
+// deliberately does not own.
+package loader
+
+import (
+	"archive/zip"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path"
+	"path/filepath"
+	"sort"
+	"strings"
+
+	"github.com/FelipeFuhr/ffreis-seo-core/pkg/outputcheck"
+)
+
+// Limits bound what a single untrusted archive may expand into.
+//
+// They exist because the product's intake accepts a zip from anyone. A 50 KB
+// archive can declare petabytes of decompressed content, and the failure is not
+// a bad report — it is the worker dying, which looks identical to a bug in the
+// audit. Every limit is checked while reading rather than after, so the process
+// never holds more than the limit allows.
+type Limits struct {
+	// MaxFiles caps the number of entries read from the archive.
+	MaxFiles int
+	// MaxFileBytes caps one decompressed file.
+	MaxFileBytes int64
+	// MaxTotalBytes caps the decompressed total.
+	MaxTotalBytes int64
+}
+
+// DefaultLimits is sized for a real static site rather than for the largest
+// plausible one: a site that exceeds these is better served by being told so
+// than by a report that took ten minutes to produce.
+var DefaultLimits = Limits{
+	MaxFiles:      5000,
+	MaxFileBytes:  8 << 20,   // 8 MiB — a generated HTML page far larger than any real one
+	MaxTotalBytes: 256 << 20, // 256 MiB decompressed
+}
+
+func (l Limits) withDefaults() Limits {
+	if l.MaxFiles <= 0 {
+		l.MaxFiles = DefaultLimits.MaxFiles
+	}
+	if l.MaxFileBytes <= 0 {
+		l.MaxFileBytes = DefaultLimits.MaxFileBytes
+	}
+	if l.MaxTotalBytes <= 0 {
+		l.MaxTotalBytes = DefaultLimits.MaxTotalBytes
+	}
+	return l
+}
+
+// Options configures route and language derivation.
+type Options struct {
+	// Langs names the language subtrees, e.g. []string{"en","pt"}. When empty
+	// the loader infers them; see [InferLangs].
+	Langs []string
+	// Limits bounds archive expansion. The zero value means [DefaultLimits].
+	Limits Limits
+}
+
+// ErrNoPages reports an archive or directory that held no HTML.
+//
+// It is a distinct error because it is the most common thing a person does
+// wrong — zipping the project folder rather than the built output — and "no
+// pages found" plus the names of what *was* there is actionable, where a
+// report of zero findings reads as a clean bill of health.
+var ErrNoPages = errors.New("no HTML pages found")
+
+// FromDir loads every .html file under root.
+func FromDir(root string, opts Options) ([]outputcheck.Target, error) {
+	abs, err := filepath.Abs(root)
+	if err != nil {
+		return nil, err
+	}
+	var rels []string
+	err = filepath.WalkDir(abs, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		// A symlink is reported as neither a regular file nor a dir by WalkDir,
+		// so it is skipped here without a special case: following one out of
+		// the tree is exactly what this must not do.
+		if !d.Type().IsRegular() || !isHTML(p) {
+			return nil
+		}
+		rel, err := filepath.Rel(abs, p)
+		if err != nil {
+			return err
+		}
+		rels = append(rels, filepath.ToSlash(rel))
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	if len(rels) == 0 {
+		return nil, fmt.Errorf("%w under %s", ErrNoPages, root)
+	}
+	sort.Strings(rels)
+
+	langs := opts.Langs
+	if len(langs) == 0 {
+		langs = InferLangs(rels)
+	}
+
+	targets := make([]outputcheck.Target, 0, len(rels))
+	for _, rel := range rels {
+		body, err := os.ReadFile(filepath.Join(abs, filepath.FromSlash(rel)))
+		if err != nil {
+			return nil, err
+		}
+		lang, route := split(rel, langs)
+		targets = append(targets, outputcheck.Target{
+			Route: route, Lang: lang, HTML: string(body), Root: abs,
+		})
+	}
+	return targets, nil
+}
+
+// FromZip loads every .html entry in an archive.
+//
+// Nothing is written to disk: pages are decompressed into memory and handed
+// straight to the engine, which performs no IO of its own. That keeps the
+// intake path free of the whole class of defects that comes from unpacking an
+// untrusted archive onto a filesystem — there is no path to traverse out of,
+// because there is no extraction.
+func FromZip(r io.ReaderAt, size int64, opts Options) ([]outputcheck.Target, error) {
+	limits := opts.Limits.withDefaults()
+	zr, err := zip.NewReader(r, size)
+	if err != nil {
+		return nil, fmt.Errorf("not a readable zip archive: %w", err)
+	}
+
+	type entry struct {
+		rel  string
+		file *zip.File
+	}
+	var entries []entry
+	for _, f := range zr.File {
+		if f.FileInfo().IsDir() || !f.Mode().IsRegular() {
+			continue
+		}
+		rel, ok := safeRel(f.Name)
+		if !ok {
+			// An entry naming a path outside the archive root is not merely
+			// skipped quietly: an archive containing one was built to escape,
+			// and continuing to audit the rest would report on a site that is
+			// not the one submitted.
+			return nil, fmt.Errorf("archive entry %q escapes the archive root", f.Name)
+		}
+		if !isHTML(rel) {
+			continue
+		}
+		if len(entries) >= limits.MaxFiles {
+			return nil, fmt.Errorf("archive holds more than %d HTML pages", limits.MaxFiles)
+		}
+		entries = append(entries, entry{rel: rel, file: f})
+	}
+	if len(entries) == 0 {
+		return nil, fmt.Errorf("%w in the archive", ErrNoPages)
+	}
+	sort.Slice(entries, func(i, j int) bool { return entries[i].rel < entries[j].rel })
+
+	rels := make([]string, len(entries))
+	for i, e := range entries {
+		rels[i] = e.rel
+	}
+	langs := opts.Langs
+	if len(langs) == 0 {
+		langs = InferLangs(rels)
+	}
+
+	var total int64
+	targets := make([]outputcheck.Target, 0, len(entries))
+	for _, e := range entries {
+		// The declared size is not trusted: a zip header can claim anything, so
+		// the limit is enforced on bytes actually read. The declared size is
+		// still checked first, because refusing before decompressing is
+		// cheaper than refusing after.
+		if declared := int64(e.file.UncompressedSize64); declared > limits.MaxFileBytes {
+			return nil, fmt.Errorf("%s declares %d bytes, over the %d-byte page limit", e.rel, declared, limits.MaxFileBytes)
+		}
+		body, err := readCapped(e.file, limits.MaxFileBytes)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", e.rel, err)
+		}
+		total += int64(len(body))
+		if total > limits.MaxTotalBytes {
+			return nil, fmt.Errorf("archive expands past the %d-byte total limit", limits.MaxTotalBytes)
+		}
+		lang, route := split(e.rel, langs)
+		targets = append(targets, outputcheck.Target{Route: route, Lang: lang, HTML: string(body)})
+	}
+	return targets, nil
+}
+
+// readCapped decompresses one entry, refusing at limit+1 bytes.
+//
+// Reading one byte past the limit is what distinguishes "this file is exactly
+// at the limit" from "this file is larger and was silently truncated". A
+// truncated page would be audited as if it were complete and reported as
+// missing every tag after the cut.
+func readCapped(f *zip.File, limit int64) ([]byte, error) {
+	rc, err := f.Open()
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rc.Close() }()
+	body, err := io.ReadAll(io.LimitReader(rc, limit+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(body)) > limit {
+		return nil, fmt.Errorf("decompresses past the %d-byte page limit", limit)
+	}
+	return body, nil
+}
+
+// safeRel normalises an archive entry name and reports whether it stays inside
+// the archive root.
+func safeRel(name string) (string, bool) {
+	// Windows-built archives use backslashes, which are a legal character in a
+	// POSIX filename — so a "..\\.." entry survives path.Clean untouched unless
+	// separators are normalised first.
+	n := strings.ReplaceAll(name, `\`, "/")
+	if strings.HasPrefix(n, "/") || strings.Contains(n, "://") {
+		return "", false
+	}
+	// A drive-relative Windows path ("C:/x") is neither relative nor inside.
+	if len(n) > 1 && n[1] == ':' {
+		return "", false
+	}
+	n = path.Clean(n)
+	if n == "." || n == ".." || strings.HasPrefix(n, "../") {
+		return "", false
+	}
+	return n, true
+}
+
+// InferLangs guesses the language subtrees from the shape of the page set.
+//
+// The compiler knows its languages from site data. A zip from a stranger does
+// not come with that, and getting it wrong in either direction is visible: a
+// tree read as single-language makes every translation look like a duplicate
+// route, and a directory wrongly read as a language strips a real path segment
+// off every route under it.
+//
+// The signal used is conservative — a top-level directory whose name is a
+// plausible language tag, where at least two such directories exist, or one
+// exists alongside pages at the root. A single "en/" with nothing beside it is
+// treated as an ordinary directory, because a site whose every page lives under
+// one language prefix behaves exactly like a site with a prefix.
+func InferLangs(rels []string) []string {
+	tops := map[string]bool{}
+	rootPages := false
+	for _, rel := range rels {
+		if i := strings.IndexByte(rel, '/'); i > 0 {
+			tops[rel[:i]] = true
+		} else {
+			rootPages = true
+		}
+	}
+	var candidates []string
+	for top := range tops {
+		if looksLikeLangTag(top) {
+			candidates = append(candidates, top)
+		}
+	}
+	sort.Strings(candidates)
+	if len(candidates) >= 2 || (len(candidates) == 1 && rootPages) {
+		return candidates
+	}
+	return nil
+}
+
+// looksLikeLangTag accepts the two forms a site actually uses for a language
+// directory: "pt" and "pt-br". It deliberately does not validate against the
+// IANA registry — a site using "br" for Brazilian Portuguese is wrong about the
+// tag but still organised by language, and the loader's job is to find the
+// shape, not to grade it.
+func looksLikeLangTag(s string) bool {
+	base, region, hasRegion := strings.Cut(s, "-")
+	if len(base) != 2 || !allLowerAlpha(base) {
+		return false
+	}
+	if !hasRegion {
+		return true
+	}
+	return len(region) == 2 && allAlpha(region)
+}
+
+func allLowerAlpha(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] < 'a' || s[i] > 'z' {
+			return false
+		}
+	}
+	return true
+}
+
+func allAlpha(s string) bool {
+	for i := 0; i < len(s); i++ {
+		c := s[i] | 0x20
+		if c < 'a' || c > 'z' {
+			return false
+		}
+	}
+	return true
+}
+
+// split separates a page's language prefix from its route.
+func split(rel string, langs []string) (lang, route string) {
+	for _, l := range langs {
+		if rel == l || strings.HasPrefix(rel, l+"/") {
+			return l, routeOf(strings.TrimPrefix(strings.TrimPrefix(rel, l), "/"))
+		}
+	}
+	return "", routeOf(rel)
+}
+
+// routeOf maps a file path to the public route that serves it.
+//
+// Both URL styles in this fleet are handled: "about/index.html" is served at
+// "/about/" and "about.html" at "/about". They must not collapse to the same
+// route, because a site that emits both has two pages competing for one URL —
+// a real defect that a lossy mapping would hide by reporting one page twice.
+func routeOf(rel string) string {
+	switch {
+	case rel == "index.html":
+		return "/"
+	case strings.HasSuffix(rel, "/index.html"):
+		return "/" + strings.TrimSuffix(rel, "index.html")
+	default:
+		return "/" + strings.TrimSuffix(rel, ".html")
+	}
+}
+
+func isHTML(p string) bool {
+	l := strings.ToLower(p)
+	return strings.HasSuffix(l, ".html") || strings.HasSuffix(l, ".htm")
+}
