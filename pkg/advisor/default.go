@@ -1,6 +1,6 @@
 package advisor
 
-import "github.com/FelipeFuhr/ffreis-seo-core/pkg/seorules"
+import "github.com/ffreis-org/ffreis-seo-core/pkg/seorules"
 
 // Default is the shipped criteria set.
 //

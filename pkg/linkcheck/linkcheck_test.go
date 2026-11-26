@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/FelipeFuhr/ffreis-seo-core/pkg/linkcheck"
+	"github.com/ffreis-org/ffreis-seo-core/pkg/linkcheck"
 )
 
 // writeHTML creates a minimal HTML file with the given anchor hrefs.

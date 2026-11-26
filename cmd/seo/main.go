@@ -20,9 +20,9 @@ import (
 	"os"
 	"strings"
 
-	"github.com/FelipeFuhr/ffreis-seo-core/pkg/advisor"
-	"github.com/FelipeFuhr/ffreis-seo-core/pkg/loader"
-	"github.com/FelipeFuhr/ffreis-seo-core/pkg/seo"
+	"github.com/ffreis-org/ffreis-seo-core/pkg/advisor"
+	"github.com/ffreis-org/ffreis-seo-core/pkg/loader"
+	"github.com/ffreis-org/ffreis-seo-core/pkg/seo"
 )
 
 // Exit codes are distinct so a CI step can tell "the site has a defect" from

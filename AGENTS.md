@@ -71,5 +71,5 @@ band, or a piece of reader-facing copy.
 Fleet standards: hooks and CI consumed from `ffreis-platform-standards` /
 `ffreis-workflows-go` by pinned reference. `make setup` installs hooks,
 `make ci` runs the local gate. Go module path is
-`github.com/FelipeFuhr/ffreis-seo-core`; the repo is public because
+`github.com/ffreis-org/ffreis-seo-core`; the repo is public because
 `ffreis-website-compiler` is public and imports it.

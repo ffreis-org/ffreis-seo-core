@@ -17,10 +17,10 @@ import (
 	"fmt"
 	"io"
 
-	"github.com/FelipeFuhr/ffreis-seo-core/pkg/advisor"
-	"github.com/FelipeFuhr/ffreis-seo-core/pkg/loader"
-	"github.com/FelipeFuhr/ffreis-seo-core/pkg/outputcheck"
-	"github.com/FelipeFuhr/ffreis-seo-core/pkg/seorules"
+	"github.com/ffreis-org/ffreis-seo-core/pkg/advisor"
+	"github.com/ffreis-org/ffreis-seo-core/pkg/loader"
+	"github.com/ffreis-org/ffreis-seo-core/pkg/outputcheck"
+	"github.com/ffreis-org/ffreis-seo-core/pkg/seorules"
 )
 
 // Request is one audit.

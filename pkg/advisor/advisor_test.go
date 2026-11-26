@@ -4,8 +4,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/FelipeFuhr/ffreis-seo-core/pkg/outputcheck"
-	"github.com/FelipeFuhr/ffreis-seo-core/pkg/seorules"
+	"github.com/ffreis-org/ffreis-seo-core/pkg/outputcheck"
+	"github.com/ffreis-org/ffreis-seo-core/pkg/seorules"
 )
 
 // liveCheckNames is every check the engine can emit.

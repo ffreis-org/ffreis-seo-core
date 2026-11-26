@@ -5,7 +5,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/FelipeFuhr/ffreis-seo-core/pkg/outputcheck"
+	"github.com/ffreis-org/ffreis-seo-core/pkg/outputcheck"
 )
 
 // Input is what the audit produced, plus the one thing findings cannot convey.

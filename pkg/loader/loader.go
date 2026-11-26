@@ -19,7 +19,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/FelipeFuhr/ffreis-seo-core/pkg/outputcheck"
+	"github.com/ffreis-org/ffreis-seo-core/pkg/outputcheck"
 )
 
 // Limits bound what a single untrusted archive may expand into.

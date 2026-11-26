@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/FelipeFuhr/ffreis-seo-core/pkg/outputcheck"
+	"github.com/ffreis-org/ffreis-seo-core/pkg/outputcheck"
 )
 
 func targets() []outputcheck.Target {

@@ -5,7 +5,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/FelipeFuhr/ffreis-seo-core/pkg/htmlscan"
+	"github.com/ffreis-org/ffreis-seo-core/pkg/htmlscan"
 )
 
 const ruleNameNoHTMLExtensionURLs = "no-html-extension-urls"

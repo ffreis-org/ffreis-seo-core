@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/FelipeFuhr/ffreis-seo-core/pkg/htmlscan"
+	"github.com/ffreis-org/ffreis-seo-core/pkg/htmlscan"
 )
 
 // Structural rules over built pages: landmarks (R2), forms (R3), the LCP image

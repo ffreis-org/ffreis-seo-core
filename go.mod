@@ -1,4 +1,4 @@
-module github.com/FelipeFuhr/ffreis-seo-core
+module github.com/ffreis-org/ffreis-seo-core
 
 go 1.25.8
 

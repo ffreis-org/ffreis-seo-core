@@ -2,7 +2,7 @@
 //
 // # Why this is not in conventions
 //
-// [github.com/FelipeFuhr/ffreis-seo-core/pkg/conventions] already owns a rule
+// [github.com/ffreis-org/ffreis-seo-core/pkg/conventions] already owns a rule
 // corpus, and a second one needs a reason. Two of them:
 //
 //   - A conventions Rule scans one file and returns findings for it. Three of
@@ -10,7 +10,7 @@
 //     hreflang set points back at it is a question about every other page;
 //     whether its canonical belongs to this site is a question about a base URL
 //     the file never mentions. The engine in
-//     [github.com/FelipeFuhr/ffreis-seo-core/pkg/outputcheck] has both seams —
+//     [github.com/ffreis-org/ffreis-seo-core/pkg/outputcheck] has both seams —
 //     CorpusCheck and a configured check — and conventions has neither.
 //   - conventions is a CI gate with an exceptions-and-baseline mechanism, and
 //     its rules are opted into per site through conventions.yaml. The audit
@@ -21,7 +21,7 @@
 //
 // The duplication that actually costs something — two tokenizers, two ways to
 // read a meta tag — is gone: both corpora read pages through
-// [github.com/FelipeFuhr/ffreis-seo-core/pkg/htmlscan]. What remains is two
+// [github.com/ffreis-org/ffreis-seo-core/pkg/htmlscan]. What remains is two
 // sets of assertions over one parse, which is a difference in what is being
 // claimed rather than a copy.
 //
@@ -40,8 +40,8 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/FelipeFuhr/ffreis-seo-core/pkg/htmlscan"
-	"github.com/FelipeFuhr/ffreis-seo-core/pkg/outputcheck"
+	"github.com/ffreis-org/ffreis-seo-core/pkg/htmlscan"
+	"github.com/ffreis-org/ffreis-seo-core/pkg/outputcheck"
 )
 
 // Options configures the rules that cannot be answered from a page alone.
