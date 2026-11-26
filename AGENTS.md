@@ -57,7 +57,14 @@ band, or a piece of reader-facing copy.
 - [ ] The `TODO(consolidation)` in `pkg/seorules` — re-express the overlapping
       conventions rules as adapters over the audit checks, *after* the compiler
       is on this module.
-- [ ] `pkg/sitemap` coverage to 75%.
+- [x] `pkg/sitemap` coverage: 69% → 94%. `cmd/seo`: 0% → 89%.
+- [ ] `pkg/sitemap`'s YAML parser rejects a list marker alone on its line
+      (`-` or `- `), because `parseLine` trims before testing the `"- "`
+      prefix, and the resulting error names the *following* line. Fix it
+      **after** the compiler is on this module, so the lift stays verifiable
+      as a no-op. `startNewURLItem`'s `itemKV == ""` branch is dead code for
+      the same reason and goes with it. Pinned by
+      `TestLoadConfigRejectsAListMarkerAloneOnItsLine`.
 
 ## Development
 

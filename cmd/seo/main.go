@@ -16,6 +16,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"strings"
 
@@ -39,7 +40,7 @@ func main() {
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
 }
 
-func run(args []string, stdout, stderr *os.File) int {
+func run(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
 		usage(stderr)
 		return exitUsage
@@ -61,7 +62,7 @@ func run(args []string, stdout, stderr *os.File) int {
 	}
 }
 
-func usage(w *os.File) {
+func usage(w io.Writer) {
 	fmt.Fprint(w, `seo — audit a built static site
 
   seo check   --base-url URL (--dist DIR | --zip FILE) [flags]   gate; exit 1 on a defect
@@ -95,7 +96,7 @@ func bindAudit(fs *flag.FlagSet, f *auditFlags) {
 	fs.BoolVar(&f.free, "free", false, "pre-payment surface only")
 }
 
-func doAudit(args []string, stdout, stderr *os.File, gate bool) int {
+func doAudit(args []string, stdout, stderr io.Writer, gate bool) int {
 	name := "report"
 	if gate {
 		name = "check"
@@ -165,7 +166,7 @@ func auditOne(f auditFlags, req seo.Request) (seo.Result, error) {
 	return seo.AuditDir(f.dist, req)
 }
 
-func render(w *os.File, result seo.Result, f auditFlags, gate bool) error {
+func render(w io.Writer, result seo.Result, f auditFlags, gate bool) error {
 	if f.asJSON {
 		enc := json.NewEncoder(w)
 		enc.SetIndent("", "  ")
@@ -182,7 +183,7 @@ func render(w *os.File, result seo.Result, f auditFlags, gate bool) error {
 	return nil
 }
 
-func writeFree(w *os.File, r advisor.FreeReport) {
+func writeFree(w io.Writer, r advisor.FreeReport) {
 	fmt.Fprintf(w, "Score %d/100 — %s\n", r.Score, r.Band.Label)
 	fmt.Fprintf(w, "%s\n\n", wrap(r.Band.Summary, 78))
 	fmt.Fprintf(w, "Based on %d page(s) and %d of %d criteria (criteria %s).\n\n",
@@ -197,7 +198,7 @@ func writeFree(w *os.File, r advisor.FreeReport) {
 	fmt.Fprintf(w, "%s\n", wrap(r.Disclaimer, 78))
 }
 
-func writeFull(w *os.File, result seo.Result, gate bool) {
+func writeFull(w io.Writer, result seo.Result, gate bool) {
 	r := result.Report
 	fmt.Fprintf(w, "Score %d/100 — %s  (%d of %d weight, criteria %s)\n",
 		r.Score, r.Band.Label, r.EarnedWeight, r.ApplicableWeight, r.CriteriaVersion)
@@ -230,7 +231,7 @@ func writeFull(w *os.File, result seo.Result, gate bool) {
 	}
 }
 
-func writeItem(w *os.File, n int, it advisor.Item) {
+func writeItem(w io.Writer, n int, it advisor.Item) {
 	fmt.Fprintf(w, "%d. %s  [%s, %d page(s)]\n", n, it.Title, it.CriterionID, it.RoutesAffected)
 	fmt.Fprintf(w, "   Why it matters: %s\n", wrap(it.Opportunity, 74))
 	fmt.Fprintf(w, "   Fix: %s\n", wrap(it.Fix, 74))
@@ -251,7 +252,7 @@ func writeItem(w *os.File, n int, it advisor.Item) {
 	fmt.Fprintln(w)
 }
 
-func doCriteria(args []string, stdout, stderr *os.File) int {
+func doCriteria(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("criteria", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	asJSON := fs.Bool("json", false, "machine-readable output")

@@ -125,6 +125,14 @@ file count is capped.
 make ci     # fmt, vet, test -race -shuffle=on, coverage
 ```
 
-`pkg/sitemap` sits at 69% coverage. It was lifted unchanged and arrived that
-way; it is below the fleet's 75% floor and needs tests before this repo's CI
-will pass.
+Every package is above the fleet's 75% coverage floor. `pkg/sitemap` arrived
+from the lift with 69% and only a fuzz test; it now has unit tests and sits at
+94%.
+
+Writing them surfaced two things about its hand-rolled YAML parser, both
+recorded in the tests and **deliberately not fixed**: a list marker alone on
+its line (`-`, valid YAML) is rejected in both spellings, with an error
+pointing at the following line; and `startNewURLItem`'s empty-`itemKV` branch
+is unreachable as a result. The lift's value is that it was behaviour-preserving,
+so the compiler's adoption can be verified as a no-op against its own suite —
+changing the parser in the same move would forfeit that. See `AGENTS.md`.
