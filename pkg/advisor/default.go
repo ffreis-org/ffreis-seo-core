@@ -36,6 +36,11 @@ func Default() Registry {
 	return Registry{
 		Version: DefaultVersion,
 		Bands:   defaultBands,
+		// Two of the four scored criteria must have been assessed. In practice
+		// meta-completeness and canonical always apply to any page that exists,
+		// so this bites only on degenerate input — which is exactly the case
+		// that previously produced a confident 100.
+		MinSample: 2,
 		Criteria: []Criterion{
 			{
 				ID:     "canonical-self",

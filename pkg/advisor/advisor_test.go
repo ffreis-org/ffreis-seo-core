@@ -67,6 +67,9 @@ func TestValidateRejectsUnsoundRegistries(t *testing.T) {
 		Fix: "F", AskPrompt: "A",
 	}
 	bands := []Band{{MinRatio: 0, Label: "l", Summary: "s"}}
+	// These fixtures each exercise one *other* fault, so they declare a sound
+	// MinSample; the floor has its own cases below.
+	const ms = 2
 
 	cases := []struct {
 		name string
@@ -75,22 +78,22 @@ func TestValidateRejectsUnsoundRegistries(t *testing.T) {
 	}{
 		{
 			name: "no version",
-			reg:  Registry{Criteria: []Criterion{ok}, Bands: bands},
+			reg:  Registry{Criteria: []Criterion{ok}, Bands: bands, MinSample: ms},
 			want: "no Version",
 		},
 		{
 			name: "no criteria",
-			reg:  Registry{Version: "v1", Bands: bands},
+			reg:  Registry{Version: "v1", Bands: bands, MinSample: ms},
 			want: "no criteria",
 		},
 		{
 			name: "duplicate id",
-			reg:  Registry{Version: "v1", Criteria: []Criterion{ok, ok}, Bands: bands},
+			reg:  Registry{Version: "v1", Criteria: []Criterion{ok, ok}, Bands: bands, MinSample: ms},
 			want: "declared twice",
 		},
 		{
 			name: "defect with no weight",
-			reg: Registry{Version: "v1", Bands: bands,
+			reg: Registry{Version: "v1", Bands: bands, MinSample: ms,
 				Criteria: []Criterion{mutate(ok, func(c *Criterion) { c.Weight = 0 })}},
 			want: "must contribute",
 		},
@@ -99,25 +102,25 @@ func TestValidateRejectsUnsoundRegistries(t *testing.T) {
 			// silently converging, which is how a taste judgement starts
 			// moving the score.
 			name: "discretionary with weight",
-			reg: Registry{Version: "v1", Bands: bands,
+			reg: Registry{Version: "v1", Bands: bands, MinSample: ms,
 				Criteria: []Criterion{mutate(ok, func(c *Criterion) { c.Kind = Discretionary })}},
 			want: "must not move the score",
 		},
 		{
 			name: "criterion names no check",
-			reg: Registry{Version: "v1", Bands: bands,
+			reg: Registry{Version: "v1", Bands: bands, MinSample: ms,
 				Criteria: []Criterion{mutate(ok, func(c *Criterion) { c.Check = "" })}},
 			want: "names no check",
 		},
 		{
 			name: "missing copy",
-			reg: Registry{Version: "v1", Bands: bands,
+			reg: Registry{Version: "v1", Bands: bands, MinSample: ms,
 				Criteria: []Criterion{mutate(ok, func(c *Criterion) { c.Fix = "" })}},
 			want: "has no Fix",
 		},
 		{
 			name: "promises an outcome",
-			reg: Registry{Version: "v1", Bands: bands,
+			reg: Registry{Version: "v1", Bands: bands, MinSample: ms,
 				Criteria: []Criterion{mutate(ok, func(c *Criterion) {
 					c.Opportunity = "Fixing this will increase your traffic."
 				})}},
@@ -125,7 +128,7 @@ func TestValidateRejectsUnsoundRegistries(t *testing.T) {
 		},
 		{
 			name: "forgot to hedge",
-			reg: Registry{Version: "v1", Bands: bands,
+			reg: Registry{Version: "v1", Bands: bands, MinSample: ms,
 				Criteria: []Criterion{mutate(ok, func(c *Criterion) {
 					c.Opportunity = "This affects how the page is found."
 				})}},
@@ -133,18 +136,18 @@ func TestValidateRejectsUnsoundRegistries(t *testing.T) {
 		},
 		{
 			name: "no bands",
-			reg:  Registry{Version: "v1", Criteria: []Criterion{ok}},
+			reg:  Registry{Version: "v1", Criteria: []Criterion{ok}, MinSample: ms},
 			want: "no bands",
 		},
 		{
 			name: "bands do not start at zero",
-			reg: Registry{Version: "v1", Criteria: []Criterion{ok},
+			reg: Registry{Version: "v1", Criteria: []Criterion{ok}, MinSample: ms,
 				Bands: []Band{{MinRatio: 0.3, Label: "l", Summary: "s"}}},
 			want: "not 0",
 		},
 		{
 			name: "duplicate band boundary",
-			reg: Registry{Version: "v1", Criteria: []Criterion{ok},
+			reg: Registry{Version: "v1", Criteria: []Criterion{ok}, MinSample: ms,
 				Bands: []Band{
 					{MinRatio: 0, Label: "a", Summary: "s"},
 					{MinRatio: 0, Label: "b", Summary: "s"},
@@ -338,18 +341,79 @@ func TestBands(t *testing.T) {
 	}
 }
 
-// An audit where nothing applied has no ratio to report. Neither 0 nor 1 would
-// be true, so the code must not invent one — and must not crash.
-func TestNothingApplicableDoesNotFabricateAScore(t *testing.T) {
+// The regression this floor exists for. Before MinSample, a bare Input scored
+// **100** and drew the band "little room for improvement found" from zero
+// evidence — the most reassuring output the system can produce, on no data.
+func TestNothingAssessedWithholdsTheScore(t *testing.T) {
 	r, err := Score(Default(), Input{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r.ApplicableWeight != 0 {
-		t.Errorf("ApplicableWeight = %d, want 0", r.ApplicableWeight)
+	if !r.Withheld {
+		t.Fatalf("score was published for an audit that assessed nothing: Score=%d Band=%q",
+			r.Score, r.Band.Label)
+	}
+	if r.Score != 0 || r.Ratio != 0 || r.Band.Label != "" {
+		t.Errorf("withheld report still carries a number: Score=%d Ratio=%v Band=%q",
+			r.Score, r.Ratio, r.Band.Label)
+	}
+	if r.WithheldReason == "" {
+		t.Error("withheld with no reason — a silently absent score reads as a zero")
+	}
+	if r.CriteriaAssessed != 0 {
+		t.Errorf("CriteriaAssessed = %d, want 0", r.CriteriaAssessed)
 	}
 	if len(r.NotAssessed) == 0 {
 		t.Error("nothing was assessed but NotAssessed is empty")
+	}
+}
+
+// Withholding the score must not withhold the advice. The findings are what a
+// reader can act on; the number is the only thing the floor protects.
+func TestWithheldReportStillCarriesItsRecommendations(t *testing.T) {
+	reg := Default()
+	reg.MinSample = 4 // force the floor above what this input can assess
+	r, err := Score(reg, Input{
+		Assessed: []string{seorules.CheckCanonicalBelongs},
+		Findings: []outputcheck.Finding{finding(seorules.CheckCanonicalBelongs, "/")},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !r.Withheld {
+		t.Fatal("expected the score to be withheld")
+	}
+	if len(r.Items) == 0 {
+		t.Error("withholding the score also dropped the recommendations")
+	}
+}
+
+// The free tier is the surface most likely to render a bare number, so it must
+// carry the flag itself rather than trusting a caller to have checked.
+func TestFreeSurfaceWithholdsToo(t *testing.T) {
+	full, err := Score(Default(), Input{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	free := full.Free()
+	if !free.Withheld || free.WithheldReason == "" {
+		t.Fatal("the free report published an unwithheld score")
+	}
+	if free.Score != 0 || free.Band.Label != "" {
+		t.Errorf("free report carries a number: Score=%d Band=%q", free.Score, free.Band.Label)
+	}
+}
+
+func TestValidateRejectsAnUnpublishableFloor(t *testing.T) {
+	reg := Default()
+	reg.MinSample = 99
+	err := reg.Validate()
+	if err == nil || !strings.Contains(err.Error(), "could never be published") {
+		t.Errorf("got %v, want a rejection of a floor above the scored count", err)
+	}
+	reg.MinSample = 1
+	if err := reg.Validate(); err == nil || !strings.Contains(err.Error(), "pass/fail wearing a percentage") {
+		t.Errorf("got %v, want a rejection of a floor below 2", err)
 	}
 }
 
@@ -395,6 +459,12 @@ func TestFreeReportWithholdsEveryRemedy(t *testing.T) {
 	}
 	if free.CriteriaAssessed == 0 || free.CriteriaTotal == 0 {
 		t.Error("the free tier must publish the denominator, so the score is not a bare number")
+	}
+	// The old Assessed() helper counted only criteria that produced an ITEM, so
+	// a criterion that was assessed and passed went uncounted and a clean site
+	// reported "0 of N". The count now comes from the scoring pass itself.
+	if free.CriteriaAssessed != full.CriteriaAssessed {
+		t.Errorf("free CriteriaAssessed = %d, full = %d", free.CriteriaAssessed, full.CriteriaAssessed)
 	}
 }
 

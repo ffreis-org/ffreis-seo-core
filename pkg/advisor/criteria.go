@@ -104,6 +104,21 @@ type Registry struct {
 	Criteria []Criterion
 	// Bands map a ratio to the hedged sentence the free tier shows.
 	Bands []Band
+	// MinSample is the fewest scored criteria that must have been assessed
+	// before a score is published at all. Below it the score is **withheld**,
+	// not defaulted.
+	//
+	// This is the `min_sample` axis of the fleet's metric registry
+	// (ffreis-platform-standards/metrics/metric-registry.schema.json), which
+	// requires it for every `ratio`, and the reason is this package's own
+	// history: before it existed, an audit where nothing was applicable
+	// published 100 with the band "little room for improvement found". The
+	// ratio's observations are criteria, not pages — so with one applicable
+	// criterion the "score" is a pass/fail wearing a percentage's name, which
+	// is the registry's stated objection almost verbatim.
+	//
+	// Withheld rather than omitted: a silently absent score reads as a zero.
+	MinSample int
 }
 
 // Band is one score range and the language that describes it.
@@ -197,7 +212,25 @@ func (r Registry) Validate() error {
 		}
 	}
 
-	return r.validateBands()
+	// Ship the gate with the field: a declared axis nobody checks is
+	// documentation, not a standard. Checked after the per-criterion loop so a
+	// registry with a more specific fault reports that one first.
+	if r.MinSample < 2 {
+		return fmt.Errorf(
+			"registry MinSample is %d — a ratio over fewer than two observations is a pass/fail wearing a percentage's name, so the score must be withheld instead",
+			r.MinSample)
+	}
+	if err := r.validateBands(); err != nil {
+		return err
+	}
+	// Cross-field, so it runs last: a registry whose floor exceeds its own
+	// scored count could never publish a score at all.
+	if scored := countScored(r); r.MinSample > scored {
+		return fmt.Errorf(
+			"registry MinSample is %d but only %d criteria are scored — the score could never be published",
+			r.MinSample, scored)
+	}
+	return nil
 }
 
 func (r Registry) validateBands() error {

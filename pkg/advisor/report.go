@@ -57,6 +57,17 @@ type Report struct {
 	// excluded from the denominator and surfaced by name, because a reader who
 	// cannot see what was skipped cannot tell a narrow audit from a clean one.
 	NotAssessed []string
+	// Withheld is true when fewer than Registry.MinSample scored criteria were
+	// assessed. Score, Ratio and Band are then zero and must not be shown —
+	// see WithheldReason for what to show instead.
+	Withheld bool
+	// WithheldReason says why, in words a reader can act on. Non-empty exactly
+	// when Withheld.
+	WithheldReason string
+	// CriteriaAssessed is the ratio's sample size: how many scored criteria had
+	// something to judge. Published because a share without its n invites the
+	// question "out of what?" and should answer it on the surface.
+	CriteriaAssessed int
 	// Unscored names checks that produced findings but match no criterion.
 	// In a validated registry this is always empty; it is reported rather than
 	// dropped so that a registry which has drifted says so in its own output.
@@ -101,6 +112,12 @@ type FreeReport struct {
 	Band            Band
 	PagesAudited    int
 	Disclaimer      string
+	// Withheld mirrors [Report.Withheld]. When true, Score and Band are zero
+	// and WithheldReason is what the surface must show in their place. The free
+	// tier is the surface most likely to render a bare number, so it carries
+	// the flag rather than relying on a caller to have checked the full report.
+	Withheld       bool
+	WithheldReason string
 	// Headlines are the titles and hedged opportunities only — what is wrong
 	// in broad terms, with no remedy.
 	Headlines []FreeHeadline
@@ -151,28 +168,19 @@ func (r Report) Free() FreeReport {
 		Band:             r.Band,
 		PagesAudited:     r.PagesAudited,
 		Disclaimer:       Disclaimer,
+		Withheld:         r.Withheld,
+		WithheldReason:   r.WithheldReason,
 		Headlines:        heads,
 		ItemsWithheld:    len(r.Items) + len(r.Discretionary) - n,
-		CriteriaAssessed: len(r.Assessed()),
-		CriteriaTotal:    len(r.Assessed()) + len(r.NotAssessed),
+		CriteriaAssessed: r.CriteriaAssessed,
+		CriteriaTotal:    countScoredIn(r),
 	}
 }
 
-// Assessed returns the criterion IDs that contributed to the denominator.
-func (r Report) Assessed() []string {
-	notAssessed := map[string]bool{}
-	for _, id := range r.NotAssessed {
-		notAssessed[id] = true
-	}
-	var out []string
-	for _, it := range r.Items {
-		if it.Kind == Defect && !notAssessed[it.CriterionID] {
-			out = append(out, it.CriterionID)
-		}
-	}
-	// Criteria that were assessed and passed produce no item, so they are
-	// recovered from the weights rather than the item list.
-	return out
+// countScoredIn recovers how many scored criteria existed, from what the
+// report carries. Assessed + NotAssessed is the whole scored set.
+func countScoredIn(r Report) int {
+	return r.CriteriaAssessed + len(r.NotAssessed)
 }
 
 // Score computes the report.
@@ -224,6 +232,7 @@ func Score(reg Registry, in Input) (Report, error) {
 
 	var (
 		earned, applicable int
+		assessedCount      int
 		items, discretion  []Item
 		notAssessed        []string
 	)
@@ -243,6 +252,7 @@ func Score(reg Registry, in Input) (Report, error) {
 
 		if c.Kind == Defect {
 			applicable += c.Weight
+			assessedCount++
 			if !violated {
 				earned += c.Weight
 				continue
@@ -281,26 +291,48 @@ func Score(reg Registry, in Input) (Report, error) {
 	sort.Strings(notAssessed)
 	sort.Strings(unscored)
 
-	// An audit where nothing was applicable has no ratio. Reporting 0 would
-	// read as a terrible site and 1 as a perfect one; both are fabrications.
-	ratio := 1.0
-	if applicable > 0 {
-		ratio = float64(earned) / float64(applicable)
-	}
-
-	return Report{
+	report := Report{
 		CriteriaVersion:  reg.Version,
-		Ratio:            ratio,
-		Score:            int(ratio*100 + 0.5),
-		Band:             reg.Band(ratio),
 		PagesAudited:     in.PagesAudited,
 		EarnedWeight:     earned,
 		ApplicableWeight: applicable,
+		CriteriaAssessed: assessedCount,
 		Items:            items,
 		Discretionary:    discretion,
 		NotAssessed:      notAssessed,
 		Unscored:         unscored,
-	}, nil
+	}
+
+	// Below the floor there is no score to publish. Reporting 0 would read as a
+	// terrible site and 1 as a perfect one; both are fabrications, and this
+	// package shipped the second one — a bare Input scored 100 and drew the band
+	// "little room for improvement found" out of nothing at all.
+	//
+	// The recommendations are still returned. What is withheld is the single
+	// number a reader would otherwise act on, not the findings behind it.
+	if assessedCount < reg.MinSample {
+		report.Withheld = true
+		report.WithheldReason = fmt.Sprintf(
+			"Only %d of the %d scored criteria could be assessed on what was submitted, which is below the %d needed for a score to mean anything. The recommendations below still stand; the score is withheld rather than guessed.",
+			assessedCount, countScored(reg), reg.MinSample)
+		return report, nil
+	}
+
+	ratio := float64(earned) / float64(applicable)
+	report.Ratio = ratio
+	report.Score = int(ratio*100 + 0.5)
+	report.Band = reg.Band(ratio)
+	return report, nil
+}
+
+func countScored(reg Registry) int {
+	n := 0
+	for _, c := range reg.Criteria {
+		if c.Kind == Defect {
+			n++
+		}
+	}
+	return n
 }
 
 // rank orders recommendations by what to do first: heaviest criterion, then

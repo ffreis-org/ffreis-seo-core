@@ -184,8 +184,13 @@ func render(w io.Writer, result seo.Result, f auditFlags, gate bool) error {
 }
 
 func writeFree(w io.Writer, r advisor.FreeReport) {
-	fmt.Fprintf(w, "Score %d/100 — %s\n", r.Score, r.Band.Label)
-	fmt.Fprintf(w, "%s\n\n", wrap(r.Band.Summary, 78))
+	if r.Withheld {
+		fmt.Fprintln(w, "Score: withheld")
+		fmt.Fprintf(w, "%s\n\n", wrap(r.WithheldReason, 78))
+	} else {
+		fmt.Fprintf(w, "Score %d/100 — %s\n", r.Score, r.Band.Label)
+		fmt.Fprintf(w, "%s\n\n", wrap(r.Band.Summary, 78))
+	}
 	fmt.Fprintf(w, "Based on %d page(s) and %d of %d criteria (criteria %s).\n\n",
 		r.PagesAudited, r.CriteriaAssessed, r.CriteriaTotal, r.CriteriaVersion)
 	for _, h := range r.Headlines {
@@ -200,8 +205,13 @@ func writeFree(w io.Writer, r advisor.FreeReport) {
 
 func writeFull(w io.Writer, result seo.Result, gate bool) {
 	r := result.Report
-	fmt.Fprintf(w, "Score %d/100 — %s  (%d of %d weight, criteria %s)\n",
-		r.Score, r.Band.Label, r.EarnedWeight, r.ApplicableWeight, r.CriteriaVersion)
+	if r.Withheld {
+		fmt.Fprintf(w, "Score: withheld  (criteria %s)\n", r.CriteriaVersion)
+		fmt.Fprintf(w, "%s\n", wrap(r.WithheldReason, 78))
+	} else {
+		fmt.Fprintf(w, "Score %d/100 — %s  (%d of %d weight, %d criteria assessed, criteria %s)\n",
+			r.Score, r.Band.Label, r.EarnedWeight, r.ApplicableWeight, r.CriteriaAssessed, r.CriteriaVersion)
+	}
 	fmt.Fprintf(w, "%d page(s) audited.\n", r.PagesAudited)
 
 	// Surfaced rather than omitted: a reader who cannot see what was skipped
