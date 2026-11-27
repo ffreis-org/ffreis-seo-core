@@ -123,6 +123,10 @@ func (c jsonAssetsExistCheck) CheckAll(targets []Target) []Finding {
 	}
 
 	full := rootJoin(root, c.path)
+	if full == "" {
+		return []Finding{c.finding(c.path + " resolves outside the compiled output root")}
+	}
+	// full is provably inside root — see rootJoin.
 	data, err := os.ReadFile(full)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -157,8 +161,25 @@ func (c jsonAssetsExistCheck) finding(message string) Finding {
 
 // rootJoin resolves a route-relative path (with or without a leading "/")
 // against root, matching how the rest of this package's callers treat routes.
+// rootJoin resolves a check's configured path against the compiled-output root,
+// and refuses to leave it.
+//
+// relPath arrives from a check's own config — i.e. from the audited site's
+// conventions.yaml, which for the hosted product is a file the customer wrote.
+// filepath.Join cleans "..", so a plain Join happily resolved
+// "../../../etc/passwd" to a real path outside the corpus and the check then
+// reported whether it existed and whether it parsed as JSON. Nothing today
+// reaches it with hostile input — zip intake leaves Target.Root empty, so this
+// check short-circuits before here — but the containment belongs at the join,
+// not in the caller's trust assumptions. An empty return means "escapes the
+// root"; the caller reports that as a finding.
 func rootJoin(root, relPath string) string {
-	return filepath.Join(root, filepath.FromSlash(strings.TrimPrefix(relPath, "/")))
+	cleanRoot := filepath.Clean(root)
+	full := filepath.Join(cleanRoot, filepath.FromSlash(strings.TrimPrefix(relPath, "/")))
+	if full != cleanRoot && !strings.HasPrefix(full, cleanRoot+string(filepath.Separator)) {
+		return ""
+	}
+	return full
 }
 
 // looksExternal reports whether ref is an external URL or data URI rather than

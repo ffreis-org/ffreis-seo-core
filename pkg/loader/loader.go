@@ -116,6 +116,9 @@ func FromDir(root string, opts Options) ([]outputcheck.Target, error) {
 
 	targets := make([]outputcheck.Target, 0, len(rels))
 	for _, rel := range rels {
+		// rel was produced by filepath.Rel against abs during the WalkDir
+		// above and is rejoined to that same abs, so it cannot name anything
+		// the walk did not already visit.
 		body, err := os.ReadFile(filepath.Join(abs, filepath.FromSlash(rel)))
 		if err != nil {
 			return nil, err
@@ -188,7 +191,22 @@ func FromZip(r io.ReaderAt, size int64, opts Options) ([]outputcheck.Target, err
 		// the limit is enforced on bytes actually read. The declared size is
 		// still checked first, because refusing before decompressing is
 		// cheaper than refusing after.
-		if declared := int64(e.file.UncompressedSize64); declared > limits.MaxFileBytes {
+		// scan-fix(gosec:G115): compare in uint64 — was int64(UncompressedSize64).
+		//
+		// UncompressedSize64 is a uint64 read straight out of an
+		// attacker-controlled zip header. Converting it to int64 first wraps
+		// NEGATIVE for any declared size at or above 2^63, so
+		// `declared > MaxFileBytes` was false for exactly the most absurd
+		// headers and this early refusal was silently skipped. The byte-level
+		// guard in readCapped still held — nothing could actually
+		// over-allocate — so the consequence was a bypassable cheap
+		// pre-check, not a zip bomb.
+		//
+		// The reverse conversion below is safe and gosec cannot see why:
+		// withDefaults() above replaces any MaxFileBytes <= 0, so it is
+		// always positive here and cannot wrap.
+		maxFileBytes := uint64(limits.MaxFileBytes) //nolint:gosec // G115: withDefaults() guarantees MaxFileBytes > 0, so this cannot wrap.
+		if declared := e.file.UncompressedSize64; declared > maxFileBytes {
 			return nil, fmt.Errorf("%s declares %d bytes, over the %d-byte page limit", e.rel, declared, limits.MaxFileBytes)
 		}
 		body, err := readCapped(e.file, limits.MaxFileBytes)

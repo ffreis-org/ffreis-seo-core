@@ -45,7 +45,10 @@ func LoadConfig(path string) (Config, error) {
 	if err != nil {
 		return Config{}, fmt.Errorf("reading sitemap config: %w", err)
 	}
-	defer f.Close()
+	// Close is explicitly discarded: the file is read-only, so a Close error
+	// carries no information the read did not already surface. Matches the
+	// shape used in loader.readCapped and cmd/seo.auditOne.
+	defer func() { _ = f.Close() }()
 
 	cfg, err := parseConfigYAML(f)
 	if err != nil {

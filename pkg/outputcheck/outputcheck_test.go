@@ -3,6 +3,7 @@ package outputcheck_test
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/ffreis-org/ffreis-seo-core/pkg/outputcheck"
@@ -400,5 +401,43 @@ func TestPresetsExposeAnA11yBaseline(t *testing.T) {
 func TestAnUnknownPresetIsAnError(t *testing.T) {
 	if _, err := outputcheck.Preset("nope", outputcheck.DefaultRegistry()); err == nil {
 		t.Fatal("an unknown preset must be an error")
+	}
+}
+
+// A configured path may not leave the compiled-output root.
+//
+// The check's `path` comes from the audited site's own conventions.yaml, which
+// for the hosted product is a file the customer wrote. filepath.Join cleans
+// "..", so joining it to the root used to resolve happily outside the corpus
+// and the check then reported whether that file existed and whether it parsed
+// as JSON. Zip intake leaves Target.Root empty and short-circuits earlier, so
+// nothing reached this with hostile input — the containment belongs at the
+// join rather than in the caller's trust assumptions.
+func TestJSONAssetsExistRefusesToLeaveTheCompiledRoot(t *testing.T) {
+	_, targets := writeCompiledOutput(t, map[string]string{
+		"index.html": "<html></html>",
+	})
+	reg := outputcheck.DefaultRegistry()
+	for _, escape := range []string{
+		"../../../etc/passwd",
+		"/../../etc/passwd",
+		"a/../../../etc/passwd",
+	} {
+		t.Run(escape, func(t *testing.T) {
+			check, err := reg.BuildCorpus("json_assets_exist", map[string]any{
+				"path": escape, "field": "icons[].src",
+			})
+			if err != nil {
+				t.Fatalf("BuildCorpus: %v", err)
+			}
+			findings := check.CheckAll(targets)
+			if len(findings) != 1 {
+				t.Fatalf("want exactly one finding for an escaping path, got %v", findings)
+			}
+			if !strings.Contains(findings[0].Message, "outside the compiled output root") {
+				t.Errorf("finding = %q, want it to name the escape rather than report on the file",
+					findings[0].Message)
+			}
+		})
 	}
 }
