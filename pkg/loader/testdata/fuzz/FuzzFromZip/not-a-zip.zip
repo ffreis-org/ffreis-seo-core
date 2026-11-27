@@ -1,0 +1,2 @@
+go test fuzz v1
+[]byte("this is not a zip archive at all\n")
