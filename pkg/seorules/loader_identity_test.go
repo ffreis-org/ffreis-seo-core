@@ -174,3 +174,75 @@ func TestSuiteSeparatesTheOriginFromTheCanonicalBase(t *testing.T) {
 		t.Errorf("canonical pointing outside the audited subtree was accepted")
 	}
 }
+
+// The fleet builds a multi-language site one language at a time, so a dist can
+// hold one language's pages at its root while every page's hreflang set points
+// at /en/ and /pt/. Those alternates exist in production and are simply absent
+// from the artifact. Reporting them fired on every page of every such site.
+func TestHreflangDoesNotReportAlternatesTheInputOmits(t *testing.T) {
+	head := hreflangHead(
+		"en", "https://example.com/en/about.html",
+		"pt-BR", "https://example.com/pt/about.html",
+		"x-default", "https://example.com/en/about.html")
+	// A one-language build: flat pages at the root, no language subtrees.
+	targets := loadSite(t, map[string]string{"about.html": head})
+	got := hreflangReciprocal{origin: base}.CheckAll(targets)
+	for _, f := range got {
+		t.Errorf("one-language build of a translated site reported: %s", f.Message)
+	}
+}
+
+// The discrimination must not be bought by never reporting anything: an
+// alternate naming a page that is absent for no good reason is still a defect.
+func TestHreflangStillReportsAMissingPageInACoveredSubtree(t *testing.T) {
+	head := hreflangHead(
+		"en", "https://example.com/en/about/",
+		"pt", "https://example.com/pt/sobre/", // pt/ is in the input; this page is not
+		"x-default", "https://example.com/en/about/")
+	targets := loadSite(t, map[string]string{
+		"en/about/index.html": head,
+		"pt/about/index.html": head,
+	}, "en", "pt")
+	if !findingNaming(hreflangReciprocal{origin: base}.CheckAll(targets), "was not found in the pages audited") {
+		t.Error("a genuinely absent alternate went unreported")
+	}
+}
+
+// A page's hreflang tag and the directory it is built into are different
+// things, and are routinely spelled differently: a Brazilian Portuguese tree
+// served from /pt/ advertises hreflang="pt-BR". Comparing the advertised tag
+// against the directory name reported two correctly reciprocal production
+// sites as one-way.
+func TestHreflangAcceptsARegionQualifiedTagOverAPlainDirectory(t *testing.T) {
+	head := hreflangHead(
+		"en", "https://example.com/en/",
+		"pt-BR", "https://example.com/pt/",
+		"x-default", "https://example.com/en/")
+	targets := loadSite(t, map[string]string{
+		"en/index.html": head,
+		"pt/index.html": head,
+	}, "en", "pt")
+	for _, f := range (hreflangReciprocal{origin: base}).CheckAll(targets) {
+		t.Errorf("pt/ advertising pt-BR reported as one-way: %s", f.Message)
+	}
+}
+
+// Reciprocity by resolved path must still catch a genuinely one-way pair.
+func TestHreflangReportsAPairThatDoesNotLinkBack(t *testing.T) {
+	en := hreflangHead(
+		"en", "https://example.com/en/",
+		"pt", "https://example.com/pt/",
+		"x-default", "https://example.com/en/")
+	// pt lists only itself, so it never names the English page.
+	pt := hreflangHead(
+		"pt", "https://example.com/pt/",
+		"x-default", "https://example.com/pt/")
+	targets := loadSite(t, map[string]string{
+		"en/index.html": en,
+		"pt/index.html": pt,
+	}, "en", "pt")
+	got := hreflangReciprocal{origin: base}.CheckAll(targets)
+	if !findingNaming(got, "does not list this one as an alternate") {
+		t.Errorf("a one-way pair went unreported: %v", got)
+	}
+}
