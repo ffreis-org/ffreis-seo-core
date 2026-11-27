@@ -1,0 +1,51 @@
+name: Build All (Go Matrix)
+
+# Not in the go-library copier template, which assumes a repo that ships no
+# binary. This one ships cmd/seo, so a cross-compile matrix is the gate that
+# catches a GOOS-specific break (a syscall, a path separator, a build tag)
+# before a release does. Carried over from the sibling reference
+# implementation, ffreis-go-shared, with its stale e9b9cc0 pin advanced to the
+# 7e462f7c (v1.7.0) standard used throughout this repo, and with real path
+# filters: the sibling matches '**', so it rebuilds the whole matrix for a
+# README typo.
+
+on:
+  workflow_dispatch:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - '**/*.go'
+      - 'go.mod'
+      - 'go.sum'
+      - 'Makefile'
+      - '.github/workflows/**'
+  push:
+    branches: [main, master]
+    paths:
+      - '**/*.go'
+      - 'go.mod'
+      - 'go.sum'
+      - 'Makefile'
+      - '.github/workflows/**'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    permissions:
+      contents: read
+    uses: FelipeFuhr/ffreis-workflows-go/.github/workflows/go-cross-build-matrix.yml@7e462f7c9dc4b224f769582878f69b433d73e7ed # v1.7.0
+    with:
+      go-version: "1.25.8"
+      # PR builds linux only (both arches). The full GOOS matrix (linux/darwin/
+      # windows) runs on push to main and on manual dispatch. These are
+      # cross-compiles on one runner, but 6 jobs per PR iteration adds up.
+      goos: ${{ github.event_name == 'pull_request' && 'linux' || 'linux,darwin,windows' }}
+      working-directory: "."
+      targets: |-
+        ./...
