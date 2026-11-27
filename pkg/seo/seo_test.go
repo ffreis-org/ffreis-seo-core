@@ -380,3 +380,48 @@ func TestEnricherGetsTheCallersContext(t *testing.T) {
 		t.Error("Request.Context did not reach the enricher — nothing could cancel it")
 	}
 }
+
+// A correctly annotated bilingual site must audit clean through the whole
+// chain -- loader route/lang derivation, then corpus resolution. Checked here
+// as well as in pkg/seorules because the defect this pins was an inconsistency
+// *between* those two layers, which neither one's own tests could see.
+func TestAuditDirAcceptsACorrectlyAnnotatedBilingualSite(t *testing.T) {
+	head := func(self string) string {
+		return `<!doctype html><html><head>` +
+			`<title>Pricing</title>` +
+			`<meta name="description" content="What it costs.">` +
+			`<meta property="og:title" content="Pricing">` +
+			`<meta property="og:description" content="What it costs.">` +
+			`<meta property="og:image" content="https://example.com/card.png">` +
+			`<link rel="canonical" href="` + self + `">` +
+			`<link rel="alternate" hreflang="en" href="https://example.com/en/pricing/">` +
+			`<link rel="alternate" hreflang="pt" href="https://example.com/pt/pricing/">` +
+			`<link rel="alternate" hreflang="x-default" href="https://example.com/en/pricing/">` +
+			`</head><body><h1>Pricing</h1></body></html>`
+	}
+	root := t.TempDir()
+	for rel, self := range map[string]string{
+		"en/pricing/index.html": "https://example.com/en/pricing/",
+		"pt/pricing/index.html": "https://example.com/pt/pricing/",
+	} {
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(root, rel)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, rel), []byte(head(self)), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	result, err := AuditDir(root, Request{BaseURL: "https://example.com"})
+	if err != nil {
+		t.Fatalf("AuditDir: %v", err)
+	}
+	if result.PagesAudited != 2 {
+		t.Fatalf("audited %d pages, want 2", result.PagesAudited)
+	}
+	for _, f := range result.Findings {
+		if f.Check == seorules.CheckHreflangReciprocal {
+			t.Errorf("correct bilingual site reported: %s", f.Message)
+		}
+	}
+}

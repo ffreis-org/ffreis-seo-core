@@ -19,7 +19,7 @@ func completeHead(extra string) string {
 		`<meta property="og:title" content="Pricing">` +
 		`<meta property="og:description" content="What it costs.">` +
 		`<meta property="og:image" content="https://example.com/og.png">` +
-		`<link rel="canonical" href="https://example.com/pricing/">` +
+		`<link rel="canonical" href="https://example.com/en/pricing/">` +
 		extra +
 		`</head><body><main>hi</main></body></html>`
 }
@@ -156,7 +156,7 @@ func TestCanonicalBelongs(t *testing.T) {
 		{"relative", "/pricing/", "not absolute"},
 		{"other site", "https://competitor.test/pricing/", "points outside"},
 		{"staging host", "https://staging.example.net/pricing/", "points outside"},
-		{"on site", "https://example.com/pricing/", ""},
+		{"on site", "https://example.com/en/pricing/", ""},
 		{"origin itself", "https://example.com", ""},
 		{"with query", "https://example.com?x=1", ""},
 		// Without a boundary check this passes, and a lookalike domain would
@@ -167,9 +167,9 @@ func TestCanonicalBelongs(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			html := completeHead("")
 			if tc.href == "" {
-				html = strings.Replace(html, `<link rel="canonical" href="https://example.com/pricing/">`, "", 1)
+				html = strings.Replace(html, `<link rel="canonical" href="https://example.com/en/pricing/">`, "", 1)
 			} else {
-				html = strings.Replace(html, `href="https://example.com/pricing/"`, `href="`+tc.href+`"`, 1)
+				html = strings.Replace(html, `href="https://example.com/en/pricing/"`, `href="`+tc.href+`"`, 1)
 			}
 			msgs := messages(t, canonicalBelongs{base: base}, target("/pricing/", "en", html))
 			if tc.want == "" {
@@ -290,8 +290,14 @@ func hreflangHead(pairs ...string) string {
 	return completeHead(b.String())
 }
 
+// The corpora below are hand-built, so they must be built in the shape the
+// loader actually produces: loader.split strips a language prefix from Route
+// and puts it in Lang. A Target with Route "/pt/pricing/" and Lang "pt" is a
+// page at /pt/pt/pricing/ and describes no real site -- that incoherence is
+// what let a resolution bug sit green here for the whole life of the package.
+// See loader_identity_test.go, which builds its corpus with the real loader.
 func TestHreflangSilentOnSingleLanguageSite(t *testing.T) {
-	got := hreflangReciprocal{base: base}.CheckAll([]outputcheck.Target{
+	got := hreflangReciprocal{origin: base}.CheckAll([]outputcheck.Target{
 		target("/", "en", completeHead("")),
 		target("/pricing/", "en", completeHead("")),
 	})
@@ -302,16 +308,16 @@ func TestHreflangSilentOnSingleLanguageSite(t *testing.T) {
 
 func TestHreflangAcceptsAReciprocalPair(t *testing.T) {
 	en := hreflangHead(
-		"en", "https://example.com/pricing/",
+		"en", "https://example.com/en/pricing/",
 		"pt", "https://example.com/pt/pricing/",
-		"x-default", "https://example.com/pricing/")
+		"x-default", "https://example.com/en/pricing/")
 	pt := hreflangHead(
-		"en", "https://example.com/pricing/",
+		"en", "https://example.com/en/pricing/",
 		"pt", "https://example.com/pt/pricing/",
-		"x-default", "https://example.com/pricing/")
-	got := hreflangReciprocal{base: base}.CheckAll([]outputcheck.Target{
+		"x-default", "https://example.com/en/pricing/")
+	got := hreflangReciprocal{origin: base}.CheckAll([]outputcheck.Target{
 		target("/pricing/", "en", en),
-		target("/pt/pricing/", "pt", pt),
+		target("/pricing/", "pt", pt),
 	})
 	if len(got) != 0 {
 		t.Errorf("reciprocal pair reported %v", got)
@@ -321,17 +327,17 @@ func TestHreflangAcceptsAReciprocalPair(t *testing.T) {
 func TestHreflangFindings(t *testing.T) {
 	bothLangs := func(extra ...string) []string {
 		return append([]string{
-			"en", "https://example.com/pricing/",
+			"en", "https://example.com/en/pricing/",
 			"pt", "https://example.com/pt/pricing/",
-			"x-default", "https://example.com/pricing/",
+			"x-default", "https://example.com/en/pricing/",
 		}, extra...)
 	}
 
 	t.Run("relative href", func(t *testing.T) {
-		en := hreflangHead("en", "/pricing/", "pt", "https://example.com/pt/pricing/", "x-default", "https://example.com/pricing/")
-		got := hreflangReciprocal{base: base}.CheckAll([]outputcheck.Target{
+		en := hreflangHead("en", "/en/pricing/", "pt", "https://example.com/pt/pricing/", "x-default", "https://example.com/en/pricing/")
+		got := hreflangReciprocal{origin: base}.CheckAll([]outputcheck.Target{
 			target("/pricing/", "en", en),
-			target("/pt/pricing/", "pt", hreflangHead(bothLangs()...)),
+			target("/pricing/", "pt", hreflangHead(bothLangs()...)),
 		})
 		if !findingNaming(got, "not an absolute URL") {
 			t.Errorf("got %v, want an absoluteness finding", got)
@@ -339,10 +345,10 @@ func TestHreflangFindings(t *testing.T) {
 	})
 
 	t.Run("missing x-default", func(t *testing.T) {
-		noDefault := hreflangHead("en", "https://example.com/pricing/", "pt", "https://example.com/pt/pricing/")
-		got := hreflangReciprocal{base: base}.CheckAll([]outputcheck.Target{
+		noDefault := hreflangHead("en", "https://example.com/en/pricing/", "pt", "https://example.com/pt/pricing/")
+		got := hreflangReciprocal{origin: base}.CheckAll([]outputcheck.Target{
 			target("/pricing/", "en", noDefault),
-			target("/pt/pricing/", "pt", noDefault),
+			target("/pricing/", "pt", noDefault),
 		})
 		if !findingNaming(got, "no x-default") {
 			t.Errorf("got %v, want an x-default finding", got)
@@ -350,9 +356,9 @@ func TestHreflangFindings(t *testing.T) {
 	})
 
 	t.Run("inconsistent language set", func(t *testing.T) {
-		got := hreflangReciprocal{base: base}.CheckAll([]outputcheck.Target{
+		got := hreflangReciprocal{origin: base}.CheckAll([]outputcheck.Target{
 			target("/pricing/", "en", hreflangHead(bothLangs()...)),
-			target("/pt/pricing/", "pt", hreflangHead(bothLangs("de", "https://example.com/de/pricing/")...)),
+			target("/pricing/", "pt", hreflangHead(bothLangs("de", "https://example.com/de/pricing/")...)),
 		})
 		if !findingNaming(got, "advertises languages") {
 			t.Errorf("got %v, want an inconsistent-set finding", got)
@@ -360,9 +366,9 @@ func TestHreflangFindings(t *testing.T) {
 	})
 
 	t.Run("one-way link", func(t *testing.T) {
-		got := hreflangReciprocal{base: base}.CheckAll([]outputcheck.Target{
+		got := hreflangReciprocal{origin: base}.CheckAll([]outputcheck.Target{
 			target("/pricing/", "en", hreflangHead(bothLangs()...)),
-			target("/pt/pricing/", "pt", completeHead("")), // declares nothing back
+			target("/pricing/", "pt", completeHead("")), // declares nothing back
 		})
 		if !findingNaming(got, "declares no hreflang of its own") {
 			t.Errorf("got %v, want a one-way finding", got)
@@ -370,7 +376,7 @@ func TestHreflangFindings(t *testing.T) {
 	})
 
 	t.Run("alternate names a page that was not audited", func(t *testing.T) {
-		got := hreflangReciprocal{base: base}.CheckAll([]outputcheck.Target{
+		got := hreflangReciprocal{origin: base}.CheckAll([]outputcheck.Target{
 			target("/pricing/", "en", hreflangHead(bothLangs()...)),
 		})
 		if !findingNaming(got, "was not found in the pages audited") {
@@ -382,11 +388,11 @@ func TestHreflangFindings(t *testing.T) {
 	// (a country site on its own ccTLD). Reporting it would be wrong.
 	t.Run("off-site alternate is not a defect", func(t *testing.T) {
 		pairs := []string{
-			"en", "https://example.com/pricing/",
+			"en", "https://example.com/en/pricing/",
 			"pt", "https://example.com.br/pricing/",
-			"x-default", "https://example.com/pricing/",
+			"x-default", "https://example.com/en/pricing/",
 		}
-		got := hreflangReciprocal{base: base}.CheckAll([]outputcheck.Target{
+		got := hreflangReciprocal{origin: base}.CheckAll([]outputcheck.Target{
 			target("/pricing/", "en", hreflangHead(pairs...)),
 		})
 		for _, f := range got {
@@ -401,16 +407,16 @@ func TestHreflangFindings(t *testing.T) {
 // file-guessing resolution tripped on.
 func TestHreflangRouteNormalisation(t *testing.T) {
 	en := hreflangHead(
-		"en", "https://example.com/pricing/index.html",
+		"en", "https://example.com/en/pricing/index.html",
 		"pt", "https://example.com/pt/pricing",
-		"x-default", "https://example.com/pricing/")
+		"x-default", "https://example.com/en/pricing/")
 	pt := hreflangHead(
-		"en", "https://example.com/pricing/index.html",
+		"en", "https://example.com/en/pricing/index.html",
 		"pt", "https://example.com/pt/pricing",
-		"x-default", "https://example.com/pricing/")
-	got := hreflangReciprocal{base: base}.CheckAll([]outputcheck.Target{
-		target("pricing", "en", en),
-		target("/pt/pricing/", "pt", pt),
+		"x-default", "https://example.com/en/pricing/")
+	got := hreflangReciprocal{origin: base}.CheckAll([]outputcheck.Target{
+		target("/pricing/", "en", en),
+		target("/pricing/", "pt", pt),
 	})
 	if len(got) != 0 {
 		t.Errorf("equivalent routes spelled differently reported %v", got)
