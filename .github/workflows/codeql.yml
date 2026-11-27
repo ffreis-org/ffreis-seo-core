@@ -18,3 +18,9 @@ jobs:
     uses: FelipeFuhr/ffreis-workflows-general/.github/workflows/general-codeql.yml@a06d6814d8feed5092a9532297a05b52859cedff # v2.0.3
     with:
       languages: "go"
+      # upload-sarif false while this repo is private: code scanning is
+      # unavailable without GitHub Advanced Security, and attempting the
+      # upload is a measured, permanently-red no-op (see the comment block
+      # in devops-security.yml). The analysis still runs, which keeps this
+      # from silently rotting; set back to true on the public flip.
+      upload-sarif: false
