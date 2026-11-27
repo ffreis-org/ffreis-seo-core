@@ -27,14 +27,27 @@ permissions:
   contents: read
 
 jobs:
-  # Wired for this repo's PUBLIC end state: public (any owner) -> SonarCloud via
-  # go-sonar.yml. While the repo is still PRIVATE under ffreis-org there is no
-  # SonarCloud backend for it (private ffreis-org repos run containerized
-  # SonarQube locally, with no CI path), so this job is expected to fail until
-  # the repo is flipped public and the SonarCloud project exists.
-  # See .claude/workspace/reference/sonar-backend-by-visibility-and-owner.md
+  # Runs only when this repo is PUBLIC, which it is not.
+  #
+  # Sonar backend here is chosen by visibility and owner: public (any owner)
+  # -> SonarCloud; private ffreis-org -> containerized SonarQube, run locally
+  # with no CI path at all. See
+  # .claude/workspace/reference/sonar-backend-by-visibility-and-owner.md
+  #
+  # This job was originally wired for a planned flip to public, with its own
+  # comment saying it "is expected to fail until the repo is flipped public".
+  # That flip was decided against on 2026-11-27 — the repo stays private — so
+  # as written it would be a permanently red check on every pull request. A
+  # check that is always red is a check everybody learns to ignore, and it
+  # hides the ones that mean something.
+  #
+  # Guarded on visibility rather than deleted, for two reasons: the analysis is
+  # genuinely wanted if this ever does go public, and a guard activates by
+  # itself where a deleted file has to be remembered. Same idiom as
+  # dependency-review.yml. `sonar-project.properties` stays either way — the
+  # local containerized scanner reads it.
   sonar:
-    if: ${{ !github.event.pull_request.draft && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork == false) }}
+    if: ${{ github.event.repository.private == false && !github.event.pull_request.draft && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork == false) }}
     permissions:
       contents: read
     uses: FelipeFuhr/ffreis-workflows-go/.github/workflows/go-sonar.yml@7e462f7c9dc4b224f769582878f69b433d73e7ed # v1.7.0
