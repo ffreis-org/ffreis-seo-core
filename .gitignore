@@ -1,2 +1,21 @@
 /seo
+dist/
+.bin/
+*.out
 coverage.out
+.scannerwork/
+
+# Local CI harness output (`ci-local` / act / sonar runs): findings SARIF, run
+# logs, sonar gate + issue dumps. Entirely regenerable, and nothing in the
+# fleet tracks it -- ffreis-go-shared has an untracked .ci-local/ sitting in its
+# working copy precisely because it was never ignored, which a `git add -A`
+# after a local CI run will happily commit.
+.ci-local/
+
+# Downloaded at run time by `make ci-local` / `make install-act`, each pinned to
+# a specific ref in the Makefile. A committed copy shadows nothing at run time
+# (the Makefile overwrites it) but goes stale in the tree and reads as a script
+# this repo maintains — and a `git add -A` after a ci-local run will otherwise
+# commit it, which no gate catches.
+scripts/run-ci-local.sh
+scripts/install_act.sh

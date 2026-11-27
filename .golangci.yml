@@ -1,0 +1,59 @@
+version: "2"
+
+run:
+  timeout: 5m
+  tests: true
+
+linters:
+  default: none
+  enable:
+    # Correctness
+    - govet          # go vet (shadowed vars, printf mismatches, etc.)
+    - errcheck       # unchecked errors
+    - staticcheck    # staticcheck suite (SA*, ST*, QF*, S*)
+    - ineffassign    # assignments with no effect
+    - unused         # unexported symbols that are never used
+
+    # Style
+    - misspell       # common English misspellings
+
+    # Security
+    - gosec          # G-code security rules (hardcoded credentials, path traversal, etc.)
+
+    # Bugs
+    - bodyclose      # HTTP response body must be closed
+    - noctx          # HTTP requests must carry context
+    - copyloopvar    # loop variable capture bugs
+
+    # Maintainability
+    - godot          # comments must end in a period
+    - nolintlint     # nolint directives must be specific and justified
+  settings:
+    govet:
+      enable:
+        - copylocks
+    errcheck:
+      check-type-assertions: true
+      check-blank: false  # `_ = expr` is intentional in tests
+    godot:
+      scope: declarations
+      capital: false
+  exclusions:
+    rules:
+      - path: "_test\\.go"
+        linters: [errcheck, gosec]
+      - path: "vendor/"
+        linters: [all]
+
+formatters:
+  enable:
+    - gofmt
+    - goimports
+  settings:
+    goimports:
+      local-prefixes:
+        - github.com/ffreis-org/ffreis-seo-core
+
+issues:
+  max-issues-per-linter: 0
+  max-same-issues: 0
