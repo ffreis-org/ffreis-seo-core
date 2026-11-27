@@ -3,11 +3,20 @@ package seo
 import (
 	"archive/zip"
 	"bytes"
+	"context"
+	"errors"
 	"hash/crc32"
 	"os"
 	"path/filepath"
+	"slices"
+	"sort"
 	"strings"
 	"testing"
+
+	"github.com/ffreis-org/ffreis-seo-core/pkg/enrich"
+	"github.com/ffreis-org/ffreis-seo-core/pkg/gate"
+	"github.com/ffreis-org/ffreis-seo-core/pkg/outputcheck"
+	"github.com/ffreis-org/ffreis-seo-core/pkg/seorules"
 )
 
 const base = "https://example.com"
@@ -68,6 +77,14 @@ func zipSite(t *testing.T, pages map[string]string) []byte {
 	return buf.Bytes()
 }
 
+func checksOf(findings []outputcheck.Finding) map[string]int {
+	out := map[string]int{}
+	for _, f := range findings {
+		out[f.Check]++
+	}
+	return out
+}
+
 func TestAuditDirOnACleanSite(t *testing.T) {
 	root := writeSite(t, map[string]string{
 		"index.html":       goodPage("/"),
@@ -80,19 +97,20 @@ func TestAuditDirOnACleanSite(t *testing.T) {
 	if got.PagesAudited != 2 {
 		t.Errorf("PagesAudited = %d, want 2", got.PagesAudited)
 	}
-	if got.Report.Score != 100 {
-		t.Errorf("Score = %d, want 100; findings: %v", got.Report.Score, got.Findings)
+	if len(got.Findings) != 0 {
+		t.Errorf("findings on a clean site: %v", got.Findings)
 	}
-	// A single-language site with no structured data must have both of those
-	// criteria out of the denominator rather than counted as passed.
-	want := map[string]bool{"translations-linked": true, "structured-data-valid": true}
-	if len(got.Report.NotAssessed) != len(want) {
-		t.Fatalf("NotAssessed = %v, want %v", got.Report.NotAssessed, keysOf(want))
+	// A single-language site with no structured data exercised neither of
+	// those checks, and the result has to say so. A consumer that inferred
+	// applicability from the empty finding list above would read this as two
+	// more passes than the audit established.
+	want := []string{
+		seorules.CheckCanonicalBelongs,
+		seorules.CheckMetaComplete,
+		seorules.CheckSocialPreviewAsset,
 	}
-	for _, id := range got.Report.NotAssessed {
-		if !want[id] {
-			t.Errorf("unexpected NotAssessed entry %q", id)
-		}
+	if strings.Join(got.Assessed, ",") != strings.Join(want, ",") {
+		t.Errorf("Assessed = %v, want %v", got.Assessed, want)
 	}
 }
 
@@ -102,26 +120,43 @@ func TestAuditDirOnABareSite(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Report.Score == 100 {
-		t.Fatal("a page with an empty head scored 100")
-	}
-	if got.Report.Band.Label == "little room for improvement found" {
-		t.Errorf("band = %q for a bare page", got.Report.Band.Label)
-	}
-	ids := map[string]bool{}
-	for _, it := range got.Report.Items {
-		ids[it.CriterionID] = true
-	}
-	for _, want := range []string{"canonical-self", "page-describable"} {
-		if !ids[want] {
-			t.Errorf("no %q item; got %v", want, keysOf(ids))
+	counts := checksOf(got.Findings)
+	for _, want := range []string{seorules.CheckMetaComplete, seorules.CheckCanonicalBelongs} {
+		if counts[want] == 0 {
+			t.Errorf("no %q finding; got %v", want, counts)
 		}
 	}
-	// Each scored item must carry both tiers' content.
-	for _, it := range got.Report.Items {
-		if strings.TrimSpace(it.Opportunity) == "" || strings.TrimSpace(it.Fix) == "" || strings.TrimSpace(it.AskPrompt) == "" {
-			t.Errorf("item %q is missing tier content", it.CriterionID)
+	for _, f := range got.Findings {
+		if f.Route == "" || f.Check == "" || f.Message == "" {
+			t.Errorf("finding is missing context a caller would need: %+v", f)
 		}
+	}
+}
+
+// The gate's verdict is what a consumer builds on, so the composition is
+// asserted here rather than left to the CLI: a bare page must fail, and a page
+// whose only fault is discretionary must not.
+func TestTheGateReadsAResultDirectly(t *testing.T) {
+	bare, err := AuditDir(writeSite(t, map[string]string{"index.html": barePage()}), Request{BaseURL: base})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v := gate.Default().Verdict(bare.Findings); !v.Failed() {
+		t.Errorf("a bare page passed the gate: %+v", v)
+	}
+
+	noPreview := strings.Replace(goodPage("/"),
+		`<meta property="og:image" content="https://example.com/og.png">`, "", 1)
+	tasteOnly, err := AuditDir(writeSite(t, map[string]string{"index.html": noPreview}), Request{BaseURL: base})
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := gate.Default().Verdict(tasteOnly.Findings)
+	if len(v.Advisory) == 0 {
+		t.Fatalf("a page with no preview image produced no advisory finding: %v", tasteOnly.Findings)
+	}
+	if v.Failed() {
+		t.Errorf("a discretionary finding failed the gate: %+v", v.Blocking)
 	}
 }
 
@@ -143,20 +178,21 @@ func TestAuditZipMatchesAuditDir(t *testing.T) {
 	}
 	// The same site through two intakes must produce the same verdict, or the
 	// product's upload path and its CI path are measuring different things.
-	if fromDir.Report.Score != fromZip.Report.Score {
-		t.Errorf("dir scored %d, zip scored %d", fromDir.Report.Score, fromZip.Report.Score)
+	if len(fromDir.Findings) != len(fromZip.Findings) {
+		t.Errorf("dir found %d, zip found %d", len(fromDir.Findings), len(fromZip.Findings))
 	}
 	if fromDir.PagesAudited != fromZip.PagesAudited {
 		t.Errorf("dir audited %d pages, zip %d", fromDir.PagesAudited, fromZip.PagesAudited)
 	}
-	if len(fromDir.Findings) != len(fromZip.Findings) {
-		t.Errorf("dir found %d, zip found %d", len(fromDir.Findings), len(fromZip.Findings))
+	if strings.Join(fromDir.Assessed, ",") != strings.Join(fromZip.Assessed, ",") {
+		t.Errorf("dir assessed %v, zip %v", fromDir.Assessed, fromZip.Assessed)
 	}
 }
 
-// Structured data present but broken must be assessed and must cost its
-// weight, where structured data merely absent is neither.
-func TestStructuredDataIsScoredOnlyWhenPresent(t *testing.T) {
+// Structured data present but broken must be both assessed and reported, where
+// structured data merely absent is neither. This is the applicability contract
+// at its sharpest: the same empty finding list means two different things.
+func TestStructuredDataIsAssessedOnlyWhenPresent(t *testing.T) {
 	broken := strings.Replace(goodPage("/"), "</head>",
 		`<script type="application/ld+json">{"@type":"Organization",}</script></head>`, 1)
 
@@ -169,15 +205,17 @@ func TestStructuredDataIsScoredOnlyWhenPresent(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if withNone.Report.Score != 100 {
-		t.Errorf("a page with no structured data scored %d — absence is a recommendation, not a defect", withNone.Report.Score)
+	if !slices.Contains(withBroken.Assessed, seorules.CheckJSONLDValid) {
+		t.Errorf("Assessed = %v, want it to include %q", withBroken.Assessed, seorules.CheckJSONLDValid)
 	}
-	if withBroken.Report.Score >= 100 {
-		t.Errorf("a page with invalid structured data scored %d", withBroken.Report.Score)
+	if checksOf(withBroken.Findings)[seorules.CheckJSONLDValid] == 0 {
+		t.Errorf("invalid structured data produced no finding: %v", withBroken.Findings)
 	}
-	if withBroken.Report.ApplicableWeight <= withNone.Report.ApplicableWeight {
-		t.Errorf("denominator did not grow when structured data became applicable: %d vs %d",
-			withBroken.Report.ApplicableWeight, withNone.Report.ApplicableWeight)
+	if slices.Contains(withNone.Assessed, seorules.CheckJSONLDValid) {
+		t.Errorf("Assessed = %v — a page with no structured data assessed its validity", withNone.Assessed)
+	}
+	if len(withNone.Findings) != 0 {
+		t.Errorf("absent structured data produced findings: %v", withNone.Findings)
 	}
 }
 
@@ -202,42 +240,143 @@ func TestAuditTargetsRejectsAnEmptyCorpus(t *testing.T) {
 	}
 }
 
-// The free surface must be derivable from any result and must never carry a
-// remedy, because that is the thing being sold.
-func TestFreeSurfaceFromARealAudit(t *testing.T) {
-	root := writeSite(t, map[string]string{
-		"index.html":   barePage(),
-		"about.html":   barePage(),
-		"pricing.html": barePage(),
-	})
-	got, err := AuditDir(root, Request{BaseURL: base})
+func TestAuditTargetsIsTheCrawlerSeam(t *testing.T) {
+	got, err := AuditTargets([]outputcheck.Target{
+		{Route: "/", Lang: "en", HTML: barePage()},
+	}, Request{BaseURL: base})
 	if err != nil {
 		t.Fatal(err)
 	}
-	free := got.Report.Free()
-	if free.Score != got.Report.Score {
-		t.Error("free and paid scores differ")
-	}
-	if free.Disclaimer == "" {
-		t.Error("no disclaimer")
-	}
-	if len(free.Headlines) == 0 {
-		t.Fatal("no headlines on a site with findings")
-	}
-	// The headline must describe the opportunity without naming the fix.
-	for _, h := range free.Headlines {
-		for _, leak := range []string{"Emit <link", "Give every page", "Add a 1200x630"} {
-			if strings.Contains(h.Opportunity, leak) {
-				t.Errorf("headline leaked a remedy: %q", h.Opportunity)
-			}
-		}
+	if got.PagesAudited != 1 || len(got.Findings) == 0 {
+		t.Errorf("result = %+v", got)
 	}
 }
 
-func keysOf(m map[string]bool) []string {
-	out := make([]string, 0, len(m))
-	for k := range m {
-		out = append(out, k)
+// ─────────────────────────────────────────────────────────────── the enricher ──
+
+func TestNilEnricherChangesNothing(t *testing.T) {
+	root := writeSite(t, map[string]string{"index.html": barePage()})
+	without, err := AuditDir(root, Request{BaseURL: base})
+	if err != nil {
+		t.Fatal(err)
 	}
-	return out
+	// The zero value of the field is the whole of the claim: an audit with no
+	// enricher is the pure-Go audit, unchanged.
+	explicitlyNil, err := AuditDir(root, Request{BaseURL: base, Enricher: nil})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(without.Findings) != len(explicitlyNil.Findings) ||
+		strings.Join(without.Assessed, ",") != strings.Join(explicitlyNil.Assessed, ",") {
+		t.Errorf("a nil enricher changed the result: %+v vs %+v", without, explicitlyNil)
+	}
+}
+
+func TestEnricherFindingsAndAssessedAreMerged(t *testing.T) {
+	var seenTargets int
+	var seenCtx context.Context
+	e := enrich.Func(func(ctx context.Context, targets []outputcheck.Target) ([]outputcheck.Finding, []string, error) {
+		seenTargets = len(targets)
+		seenCtx = ctx
+		return []outputcheck.Finding{
+			{Check: "lighthouse_lcp", Route: "/", Lang: "en", Message: "2.4s"},
+			{Check: "axe_contrast", Route: "/", Lang: "en", Message: "1.9:1"},
+		}, []string{"lighthouse_lcp", "axe_contrast"}, nil
+	})
+
+	root := writeSite(t, map[string]string{
+		"index.html":       goodPage("/"),
+		"about/index.html": goodPage("/about/"),
+	})
+	got, err := AuditDir(root, Request{BaseURL: base, Enricher: e})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if seenTargets != 2 {
+		t.Errorf("the enricher saw %d targets, want 2", seenTargets)
+	}
+	if seenCtx == nil {
+		t.Error("the enricher was called with a nil context")
+	}
+	counts := checksOf(got.Findings)
+	if counts["lighthouse_lcp"] != 1 || counts["axe_contrast"] != 1 {
+		t.Errorf("enricher findings did not reach the result: %v", counts)
+	}
+	for _, want := range []string{"axe_contrast", "lighthouse_lcp"} {
+		if !slices.Contains(got.Assessed, want) {
+			t.Errorf("Assessed = %v, want it to include %q", got.Assessed, want)
+		}
+	}
+	if !sort.StringsAreSorted(got.Assessed) {
+		t.Errorf("Assessed = %v, not sorted", got.Assessed)
+	}
+	// Enricher-supplied checks are checks: the gate has an opinion about them,
+	// and with no classification that opinion is "this build is out of date",
+	// not silence.
+	if v := gate.Default().Verdict(got.Findings); len(v.UnclassifiedChecks()) != 2 || !v.Failed() {
+		t.Errorf("unclassified enricher checks did not reach the gate: %+v", v)
+	}
+}
+
+// An enricher that names a check the engine also assessed must not make the set
+// count it twice.
+func TestAssessedIsASetAcrossBothSources(t *testing.T) {
+	e := enrich.Func(func(context.Context, []outputcheck.Target) ([]outputcheck.Finding, []string, error) {
+		return nil, []string{seorules.CheckMetaComplete, "vnu_valid", "vnu_valid", ""}, nil
+	})
+	got, err := AuditDir(writeSite(t, map[string]string{"index.html": goodPage("/")}),
+		Request{BaseURL: base, Enricher: e})
+	if err != nil {
+		t.Fatal(err)
+	}
+	counts := map[string]int{}
+	for _, name := range got.Assessed {
+		counts[name]++
+	}
+	if counts[seorules.CheckMetaComplete] != 1 || counts["vnu_valid"] != 1 {
+		t.Errorf("Assessed = %v, want each name once", got.Assessed)
+	}
+	if counts[""] != 0 {
+		t.Errorf("Assessed = %v, want no empty name", got.Assessed)
+	}
+}
+
+// A browser that would not start must not read as a page with nothing wrong
+// with it.
+func TestEnricherFailureIsNotACleanResult(t *testing.T) {
+	boom := errors.New("chrome exited 1")
+	e := enrich.Func(func(context.Context, []outputcheck.Target) ([]outputcheck.Finding, []string, error) {
+		return nil, nil, boom
+	})
+	got, err := AuditDir(writeSite(t, map[string]string{"index.html": goodPage("/")}),
+		Request{BaseURL: base, Enricher: e})
+	if err == nil {
+		t.Fatal("a failing enricher produced a result")
+	}
+	if !errors.Is(err, enrich.ErrFailed) {
+		t.Errorf("err = %v, want it identifiable as an enricher failure", err)
+	}
+	if !errors.Is(err, boom) {
+		t.Errorf("err = %v, want the enricher's own error preserved", err)
+	}
+	if len(got.Findings) != 0 || got.PagesAudited != 0 {
+		t.Errorf("a failed audit returned a partial result: %+v", got)
+	}
+}
+
+func TestEnricherGetsTheCallersContext(t *testing.T) {
+	type key struct{}
+	ctx := context.WithValue(context.Background(), key{}, "marker")
+	var seen any
+	e := enrich.Func(func(c context.Context, _ []outputcheck.Target) ([]outputcheck.Finding, []string, error) {
+		seen = c.Value(key{})
+		return nil, nil, nil
+	})
+	if _, err := AuditTargets([]outputcheck.Target{{Route: "/", Lang: "en", HTML: goodPage("/")}},
+		Request{BaseURL: base, Enricher: e, Context: ctx}); err != nil {
+		t.Fatal(err)
+	}
+	if seen != "marker" {
+		t.Error("Request.Context did not reach the enricher — nothing could cancel it")
+	}
 }
