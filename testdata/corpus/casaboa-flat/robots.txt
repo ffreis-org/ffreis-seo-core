@@ -1,0 +1,4 @@
+# casaboa.app is dev-only — served at casaboa.ffreis.com behind a dev-access
+# gate; there is no production site yet. Not for indexing.
+User-agent: *
+Disallow: /
