@@ -5,15 +5,18 @@ remotes:
       - lefthook/base.yml
       - lefthook/go.yml
 
-# NOTE (standards reconciliation pending): ffreis-platform-standards
-# lefthook/go.yml states that every make target it references is REQUIRED of a
-# repo that adopts it. This repo's Makefile currently provides `fmt-check` but
-# NOT `lint`, `quality-gates`, `build-all`, `mutation` or `fuzz`, and the
-# Makefile is owned by a parallel change, so it is deliberately untouched here.
-# Until those targets land:
-#   - pre-commit `lint` fails locally and in the Lefthook CI job
-#   - `lefthook run complex` / `lefthook run release` fail
-# See the PR description for the full list.
+# The standards' lefthook/go.yml treats every make target it names as REQUIRED
+# of an adopting repo. All of them now exist in this repo's Makefile:
+#   pre-commit tier  fmt-check, lint
+#   complex tier     quality-gates
+#   release tier     build-all, mutation, fuzz
+# plus integration-coverage-gate for the v1.12.0 complex tier, and
+# secrets-scan-staged for base.yml's staged secret scan (which would otherwise
+# fall back to calling gitleaks directly).
+#
+# hook-generated-drift is NOT on pre-push: this repo has no `generate` target,
+# and the standards' own helper short-circuits to a no-op in that case, so
+# wiring it here would only add a subprocess that prints "skipping".
 pre-push:
   parallel: false
   commands:
