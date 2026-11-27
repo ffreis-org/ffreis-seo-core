@@ -1,0 +1,2 @@
+go test fuzz v1
+string("/a\x00b|e\xffn\n<!DOCTYPE html><html><head><title>\x00\xff</title></head><body><h1>h</h1></body></html>\n===\n/b|\n<!DOCTYPE html><html><head><meta name=\"description\" content=\"\xed\xa0\x80\"></head><body><h1>h</h1></body></html>")
