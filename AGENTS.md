@@ -118,8 +118,9 @@ found".
       is on this module.
 - [x] `pkg/sitemap` coverage: 69% → 94%. `cmd/seo`: 0% → 89%.
 - [ ] `pkg/sitemap`'s YAML parser rejects a list marker alone on its line
-      (`-` or `- `), because `parseLine` trims before testing the `"- "`
-      prefix, and the resulting error names the *following* line. Fix it
+      (`-` alone, and equally `-` followed by a space), because `parseLine`
+      trims before testing for the marker-plus-space prefix, and the
+      resulting error names the *following* line. Fix it
       **after** the compiler is on this module, so the lift stays verifiable
       as a no-op. `startNewURLItem`'s `itemKV == ""` branch is dead code for
       the same reason and goes with it. Pinned by
