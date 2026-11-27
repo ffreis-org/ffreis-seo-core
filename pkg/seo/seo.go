@@ -55,8 +55,10 @@ import (
 
 // Request is one audit.
 type Request struct {
-	// BaseURL is the site's production origin. Required: see
-	// [seorules.Options].
+	// BaseURL is the prefix every audited page's canonical must sit under.
+	// Required, and it may carry a path when a deployment serves one language
+	// subtree. The origin used to decide whether an hreflang alternate is on
+	// this site at all is derived from it; see [seorules.Options].
 	BaseURL string
 	// Langs names the language subtrees. Empty means infer them.
 	Langs []string

@@ -46,8 +46,20 @@ import (
 
 // Options configures the rules that cannot be answered from a page alone.
 type Options struct {
-	// BaseURL is the site's production origin, e.g. "https://example.com".
-	// Trailing slashes are ignored.
+	// BaseURL is the prefix every audited page's canonical must sit under,
+	// e.g. "https://example.com". Trailing slashes are ignored.
+	//
+	// It may carry a path. A deployment that serves one language subtree
+	// ("https://example.com/pt") can say so, and the canonical rule then
+	// reports a /pt page that canonicalises into /en -- a different page
+	// claiming to be this one.
+	//
+	// The origin is derived from it rather than taken as a second field. The
+	// two are needed for different questions: a canonical must sit under the
+	// full base, while "is this hreflang alternate on the site at all" is a
+	// question about the host. Answering the second with a prefixed base
+	// classified every cross-language alternate as off-site, which silently
+	// deleted reciprocity checking instead of reporting anything.
 	//
 	// It is required. A canonical rule with no base URL can only check that the
 	// value looks like a URL, which passes a page whose canonical points at a
@@ -77,6 +89,7 @@ func Suite(opts Options) (outputcheck.Suite, error) {
 	if !strings.HasPrefix(base, "http://") && !strings.HasPrefix(base, "https://") {
 		return outputcheck.Suite{}, fmt.Errorf("seorules: BaseURL %q must include a scheme", opts.BaseURL)
 	}
+	origin := originOf(base)
 	return outputcheck.Suite{
 		Rules: []outputcheck.Rule{
 			{
@@ -97,9 +110,24 @@ func Suite(opts Options) (outputcheck.Suite, error) {
 			},
 		},
 		Corpus: []outputcheck.CorpusCheck{
-			hreflangReciprocal{base: base},
+			hreflangReciprocal{origin: origin},
 		},
 	}, nil
+}
+
+// originOf reduces a base URL to its scheme and host. Suite has already
+// checked the scheme, so the prefix is known to be present.
+func originOf(base string) string {
+	for _, scheme := range []string{"https://", "http://"} {
+		if !strings.HasPrefix(base, scheme) {
+			continue
+		}
+		if i := strings.IndexByte(base[len(scheme):], '/'); i >= 0 {
+			return base[:len(scheme)+i]
+		}
+		return base
+	}
+	return base
 }
 
 // ───────────────────────────────────────────────────────── meta completeness ──
@@ -305,7 +333,7 @@ func jsonLDTypeOnly(label string, node any) []string {
 
 // ───────────────────────────────────────────────────────────────── hreflang ──
 
-type hreflangReciprocal struct{ base string }
+type hreflangReciprocal struct{ origin string }
 
 func (hreflangReciprocal) Name() string { return CheckHreflangReciprocal }
 
@@ -328,7 +356,7 @@ func (h hreflangReciprocal) CheckAll(targets []outputcheck.Target) []outputcheck
 	var carrying []entry
 	byRoute := map[string]outputcheck.Target{}
 	for _, t := range targets {
-		byRoute[normalizeRoute(t.Route)] = t
+		byRoute[pagePath(t)] = t
 		langs := map[string]string{}
 		for _, tag := range htmlscan.LinksWithRel(htmlscan.Tokenize(t.HTML), "alternate") {
 			if lang := tag.AttrValue("hreflang"); lang != "" {
@@ -389,31 +417,32 @@ func (h hreflangReciprocal) CheckAll(targets []outputcheck.Target) []outputcheck
 	// this the failure that looks most like working translation support.
 	annotated := map[string]map[string]string{}
 	for _, e := range carrying {
-		annotated[normalizeRoute(e.target.Route)] = e.langs
+		annotated[pagePath(e.target)] = e.langs
 	}
 	for _, e := range carrying {
 		for _, lang := range sortedKeys(e.langs) {
 			if lang == "x-default" {
 				continue
 			}
-			route, onSite := h.routeOf(e.langs[lang])
+			href := e.langs[lang]
+			route, onSite := h.routeOf(href)
 			if !onSite {
 				continue // an off-site alternate is a legitimate choice, not a defect
 			}
 			if _, audited := byRoute[route]; !audited {
 				findings = append(findings, finding(e.target, fmt.Sprintf(
-					"hreflang[%s] points at %s, which is on this site but was not found in the pages audited — a broken alternate removes this page from that language's results", lang, route)))
+					"hreflang[%s] points at %s, which is on this site but was not found in the pages audited — a broken alternate removes this page from that language's results", lang, href)))
 				continue
 			}
 			back, ok := annotated[route]
 			if !ok {
 				findings = append(findings, finding(e.target, fmt.Sprintf(
-					"hreflang[%s] points at %s, which declares no hreflang of its own — the link is one-way and therefore ignored", lang, route)))
+					"hreflang[%s] points at %s, which declares no hreflang of its own — the link is one-way and therefore ignored", lang, href)))
 				continue
 			}
 			if _, ok := back[e.target.Lang]; !ok && e.target.Lang != "" {
 				findings = append(findings, finding(e.target, fmt.Sprintf(
-					"hreflang[%s] points at %s, but that page does not point back with hreflang[%s] — the pair is not recognised as translations of each other", lang, route, e.target.Lang)))
+					"hreflang[%s] points at %s, but that page does not point back with hreflang[%s] — the pair is not recognised as translations of each other", lang, href, e.target.Lang)))
 			}
 		}
 	}
@@ -424,10 +453,10 @@ func (h hreflangReciprocal) CheckAll(targets []outputcheck.Target) []outputcheck
 // routeOf maps an absolute href to a corpus route, reporting whether it is on
 // this site at all.
 func (h hreflangReciprocal) routeOf(href string) (string, bool) {
-	if !sameSite(href, h.base) {
+	if !sameSite(href, h.origin) {
 		return "", false
 	}
-	return normalizeRoute(strings.TrimPrefix(href, h.base)), true
+	return normalizeRoute(strings.TrimPrefix(href, h.origin)), true
 }
 
 // ───────────────────────────────────────────────────────────────── plumbing ──
@@ -481,16 +510,40 @@ func sameSite(href, base string) bool {
 	return rest == "" || strings.HasPrefix(rest, "/") || strings.HasPrefix(rest, "?") || strings.HasPrefix(rest, "#")
 }
 
+// pagePath is the public path that serves a target, which is the identity an
+// hreflang href resolves to.
+//
+// Neither field alone identifies the page: loader.split moves a language
+// prefix out of Route and into Lang, so a loaded /pt/pricing/ page has Route
+// "/pricing/" and Lang "pt". Indexing the corpus by Route alone meant an href
+// of "https://example.com/pt/pricing/" -- which resolves to "pt/pricing" --
+// was looked up in a map keyed "pricing" and could never hit, so every
+// alternate on every language-prefixed site was reported as broken.
+func pagePath(t outputcheck.Target) string {
+	if t.Lang == "" {
+		return normalizeRoute(t.Route)
+	}
+	return normalizeRoute("/" + t.Lang + "/" + strings.TrimPrefix(t.Route, "/"))
+}
+
 // normalizeRoute reduces a path to the form routes are compared in, so
-// "/about", "about/" and "/about/index.html" are one route.
+// "/about", "about/", "/about.html" and "/about/index.html" are one route.
+//
+// Both of the fleet's URL styles must land on one identity here. They are
+// deliberately distinct in loader.routeOf, which is about two files competing
+// for one URL; this is about recognising the page an href names, where the
+// style the author happened to write is not a difference.
 func normalizeRoute(p string) string {
 	p = strings.TrimSpace(p)
 	if i := strings.IndexAny(p, "?#"); i >= 0 {
 		p = p[:i]
 	}
 	p = strings.Trim(p, "/")
-	p = strings.TrimSuffix(p, "/index.html")
-	p = strings.TrimSuffix(p, "index.html")
+	p = strings.TrimSuffix(p, ".html")
+	p = strings.TrimSuffix(p, "/index")
+	if p == "index" {
+		p = ""
+	}
 	return strings.Trim(p, "/")
 }
 
