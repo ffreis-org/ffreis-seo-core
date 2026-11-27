@@ -1,0 +1,15 @@
+name: Typos
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths: ["**/*.md", "**/*.toml", "**/*.yaml", "**/*.yml", "**/*.go", "**/*.rs", "**/*.py", "**/*.java", "**/*.ts", "**/*.tsx"]
+  push:
+    branches: [main, master, develop]
+    paths: ["**/*.md", "**/*.toml", "**/*.yaml", "**/*.yml", "**/*.go", "**/*.rs", "**/*.py", "**/*.java", "**/*.ts", "**/*.tsx"]
+
+jobs:
+  typos:
+    uses: FelipeFuhr/ffreis-workflows-general/.github/workflows/general-typos.yml@a06d6814d8feed5092a9532297a05b52859cedff # v2.0.3
+    permissions:
+      contents: read

@@ -1,0 +1,88 @@
+name: DevOps / Go CI
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - "**/*.go"
+      - "go.mod"
+      - "go.sum"
+      - ".golangci.yml"
+      - ".github/workflows/**"
+  push:
+    branches: [main, master]
+    paths:
+      - "**/*.go"
+      - "go.mod"
+      - "go.sum"
+      - ".golangci.yml"
+      - ".github/workflows/**"
+  merge_group:
+    types: [checks_requested]
+
+permissions:
+  contents: read
+  actions: write
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  mod-tidy:
+    uses: FelipeFuhr/ffreis-workflows-go/.github/workflows/go-mod-tidy-check.yml@7e462f7c9dc4b224f769582878f69b433d73e7ed # v1.7.0
+    with:
+      go-version: "1.25.8"
+      working-directory: "."
+
+  fmt:
+    uses: FelipeFuhr/ffreis-workflows-go/.github/workflows/go-fmt.yml@7e462f7c9dc4b224f769582878f69b433d73e7ed # v1.7.0
+    with:
+      go-version: "1.25.8"
+      working-directory: "."
+
+  lint:
+    needs: [fmt]
+    # go-lint's job requests pull-requests: read (golangci-lint-action fetches the
+    # PR). A called workflow cannot hold more permission than its caller, so a
+    # caller that grants less fails the WHOLE workflow at startup: no jobs, no log.
+    permissions:
+      contents: read
+      pull-requests: read
+    uses: FelipeFuhr/ffreis-workflows-go/.github/workflows/go-lint.yml@7e462f7c9dc4b224f769582878f69b433d73e7ed # v1.7.0
+    with:
+      go-version: "1.25.8"
+      working-directory: "."
+
+  test:
+    if: ${{ !github.event.pull_request.draft }}
+    needs: [fmt]
+    # go-test's job requests id-token: write for its optional S3 cache OIDC -- a
+    # no-op while go-cache-s3 is false, but requested unconditionally. A called
+    # workflow cannot hold more permission than its caller, so without this the
+    # whole workflow fails at startup with no jobs and no log.
+    permissions:
+      contents: read
+      id-token: write
+    uses: FelipeFuhr/ffreis-workflows-go/.github/workflows/go-test.yml@7e462f7c9dc4b224f769582878f69b433d73e7ed # v1.7.0
+    with:
+      go-version: "1.25.8"
+      working-directory: "."
+      run-govulncheck: false
+
+  integration:
+    if: ${{ !github.event.pull_request.draft }}
+    needs: [fmt]
+    # go-test's job requests id-token: write for its optional S3 cache OIDC -- a
+    # no-op while go-cache-s3 is false, but requested unconditionally. A called
+    # workflow cannot hold more permission than its caller, so without this the
+    # whole workflow fails at startup with no jobs and no log.
+    permissions:
+      contents: read
+      id-token: write
+    uses: FelipeFuhr/ffreis-workflows-go/.github/workflows/go-test.yml@7e462f7c9dc4b224f769582878f69b433d73e7ed # v1.7.0
+    with:
+      go-version: "1.25.8"
+      working-directory: "."
+      test-tags: "integration"
+      run-govulncheck: false

@@ -1,0 +1,42 @@
+name: Code Coverage (Codecov)
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - '**/*.go'
+      - 'go.mod'
+      - 'go.sum'
+      - 'Makefile'
+      - '.github/workflows/**'
+  push:
+    branches: [main, master]
+    paths:
+      - '**/*.go'
+      - 'go.mod'
+      - 'go.sum'
+      - 'Makefile'
+      - '.github/workflows/**'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  coverage:
+    if: ${{ !github.event.pull_request.draft }}
+    uses: FelipeFuhr/ffreis-workflows-go/.github/workflows/go-coverage.yml@7e462f7c9dc4b224f769582878f69b433d73e7ed # v1.7.0
+    with:
+      go-version: "1.25.8"
+      working-directory: "."
+      # Fleet coverage floor. The template leaves `coverage-threshold` at its
+      # callee default of 0, which uploads to Codecov but gates NOTHING -- a
+      # green check that measures nothing. 75 is the fleet standard value, set
+      # deliberately rather than derived from this repo's current number.
+      coverage-threshold: 75
+    secrets:
+      # `secrets: inherit` is NOT used anywhere in this repo: the reusable
+      # workflows live under FelipeFuhr/ (a user account) while this repo is
+      # under the ffreis-org organisation, and inherit resolves to empty across
+      # that owner boundary. Every secret is named explicitly.
+      CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}

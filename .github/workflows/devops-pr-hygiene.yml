@@ -1,0 +1,64 @@
+name: DevOps / PR Hygiene
+
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened, ready_for_review]
+  pull_request_target:
+    types: [opened, synchronize, reopened]
+
+concurrency:
+  # Keyed per PR AND per event type. `github.ref` is the BASE ref
+  # (`refs/heads/main`) for `pull_request_target`, not the PR ref, so keying on it
+  # alone puts every open PR's `labeler` run in one shared group — with N PRs open,
+  # N-1 get cancelled and reported as failures. `event_name` keeps a PR's own
+  # `pull_request` and `pull_request_target` runs from cancelling each other, which
+  # keying on the PR number alone would introduce.
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  semantic-pr:
+    if: github.event_name == 'pull_request'
+    permissions:
+      contents: read
+    uses: FelipeFuhr/ffreis-workflows-general/.github/workflows/general-semantic-pr.yml@a06d6814d8feed5092a9532297a05b52859cedff # v2.0.3
+
+  actionlint:
+    if: github.event_name == 'pull_request'
+    permissions:
+      contents: read
+    uses: FelipeFuhr/ffreis-workflows-general/.github/workflows/general-actionlint.yml@a06d6814d8feed5092a9532297a05b52859cedff # v2.0.3
+    with:
+      working-directory: "."
+
+  labeler:
+    if: github.event_name == 'pull_request_target'
+    permissions:
+      contents: read
+      pull-requests: write
+      issues: write
+    uses: FelipeFuhr/ffreis-workflows-general/.github/workflows/general-labeler.yml@a06d6814d8feed5092a9532297a05b52859cedff # v2.0.3
+    with:
+      rules-json: |-
+        [
+          {"label":"ci","patterns":[".github/workflows/**",".github/actions/**"]},
+          {"label":"go","patterns":["**/*.go","go.mod","go.sum"]},
+          {"label":"docker","patterns":["Dockerfile","Containerfile","docker/**",".docker/**"]},
+          {"label":"docs","patterns":["**/*.md"]}
+        ]
+
+  pr-size:
+    permissions:
+      contents: read
+      pull-requests: write
+      issues: write
+    uses: FelipeFuhr/ffreis-workflows-general/.github/workflows/general-pr-size.yml@a06d6814d8feed5092a9532297a05b52859cedff # v2.0.3
+
+  dependency-review:
+    permissions:
+      contents: read
+      pull-requests: write
+    uses: FelipeFuhr/ffreis-workflows-general/.github/workflows/general-dependency-review.yml@a06d6814d8feed5092a9532297a05b52859cedff # v2.0.3
