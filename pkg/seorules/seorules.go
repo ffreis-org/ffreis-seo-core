@@ -68,6 +68,12 @@ type Options struct {
 	// Rather than degrade to a weaker check under the same rule name, Suite
 	// refuses to build.
 	BaseURL string
+
+	// Sitemap is the raw bytes of the site's sitemap.xml, nil when the input
+	// shipped none. It arrives here rather than being read by the rule
+	// because a zip upload is never extracted, so there is nothing to read
+	// it from; see [loader.Site].
+	Sitemap []byte
 }
 
 // Check names, stable across versions because a report cites them and an
@@ -78,7 +84,13 @@ const (
 	CheckJSONLDValid        = "jsonld_valid"
 	CheckHreflangReciprocal = "hreflang_reciprocal"
 	CheckSocialPreviewAsset = "social_preview_asset"
+	CheckSitemapValid       = "sitemap_valid"
 )
+
+// sitemapFileName mirrors loader.SitemapName. It is duplicated rather than
+// imported because pkg/seorules does not depend on pkg/loader, and a rule
+// naming the file it validates in a message is not a reason to add that edge.
+const sitemapFileName = "sitemap.xml"
 
 // Suite returns every audit rule, bound to opts.
 func Suite(opts Options) (outputcheck.Suite, error) {
@@ -111,6 +123,12 @@ func Suite(opts Options) (outputcheck.Suite, error) {
 		},
 		Corpus: []outputcheck.CorpusCheck{
 			hreflangReciprocal{origin: origin},
+			// Always registered, even with no sitemap to check, so that the
+			// set of checks the engine can emit does not depend on the input.
+			// gate.ValidateAgainstChecks compares the live check names against
+			// the classification table, and a check that appears only for
+			// some inputs would make that guard pass or fail by accident.
+			sitemapValid{base: base, xml: opts.Sitemap},
 		},
 	}, nil
 }
@@ -591,7 +609,7 @@ func equalStrings(a, b []string) bool {
 // Whether a page *should* carry either is a recommendation, and a recommendation
 // to add a feature is not the same claim as a score for having it correct.
 // Conflating them is what makes an audit feel like a shakedown.
-func Assessed(targets []outputcheck.Target) []string {
+func Assessed(targets []outputcheck.Target, opts Options) []string {
 	if len(targets) == 0 {
 		return nil
 	}
@@ -623,6 +641,12 @@ func Assessed(targets []outputcheck.Target) []string {
 	}
 	if hasHreflang {
 		out = append(out, CheckHreflangReciprocal)
+	}
+	// A site that ships no sitemap had nothing to judge. Counting that as a
+	// pass would award marks for absent functionality, which is the mistake
+	// the whole Assessed mechanism exists to prevent.
+	if len(opts.Sitemap) > 0 {
+		out = append(out, CheckSitemapValid)
 	}
 	sort.Strings(out)
 	return out

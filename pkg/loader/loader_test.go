@@ -75,12 +75,12 @@ func crc(s string) uint32 {
 
 func routes(t *testing.T, root string, opts Options) map[string]string {
 	t.Helper()
-	targets, err := FromDir(root, opts)
+	site, err := FromDir(root, opts)
 	if err != nil {
 		t.Fatal(err)
 	}
 	out := map[string]string{}
-	for _, tg := range targets {
+	for _, tg := range site.Targets {
 		out[tg.Lang+"|"+tg.Route] = tg.HTML
 	}
 	return out
@@ -205,7 +205,8 @@ func TestFromZipLoadsPages(t *testing.T) {
 		"about/index.html": "about",
 		"style.css":        "ignored",
 	})
-	targets, err := FromZip(bytes.NewReader(raw), int64(len(raw)), Options{})
+	site, err := FromZip(bytes.NewReader(raw), int64(len(raw)), Options{})
+	targets := site.Targets
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -249,7 +250,8 @@ func TestFromZipRefusesEscapingEntries(t *testing.T) {
 // legitimate and must still load, or the refusal becomes a false positive.
 func TestFromZipAcceptsInwardRelativePaths(t *testing.T) {
 	raw := buildZip(t, map[string]string{"a/b/../index.html": "home"})
-	targets, err := FromZip(bytes.NewReader(raw), int64(len(raw)), Options{})
+	site, err := FromZip(bytes.NewReader(raw), int64(len(raw)), Options{})
+	targets := site.Targets
 	if err != nil {
 		t.Fatalf("inward path refused: %v", err)
 	}
@@ -339,4 +341,94 @@ func keys(m map[string]string) []string {
 		out = append(out, k)
 	}
 	return out
+}
+
+// The sitemap is a site-level file, not a page, so it reaches a rule only if
+// the loader carries it. A zip is never extracted, which makes the loader the
+// only place those bytes can enter at all.
+const aSitemap = `<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">` +
+	`<url><loc>https://example.com/</loc></url></urlset>`
+
+func TestFromDirCarriesTheSitemap(t *testing.T) {
+	root := writeTree(t, map[string]string{
+		"index.html":  "<html></html>",
+		"sitemap.xml": aSitemap,
+	})
+	site, err := FromDir(root, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(site.Sitemap) != aSitemap {
+		t.Errorf("sitemap not carried: %q", site.Sitemap)
+	}
+	// And it is not mistaken for a page.
+	if len(site.Targets) != 1 {
+		t.Errorf("loaded %d targets, want only the page", len(site.Targets))
+	}
+}
+
+func TestFromZipCarriesTheSitemap(t *testing.T) {
+	raw := buildZip(t, map[string]string{
+		"index.html":  "<html></html>",
+		"sitemap.xml": aSitemap,
+	})
+	site, err := FromZip(bytes.NewReader(raw), int64(len(raw)), Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(site.Sitemap) != aSitemap {
+		t.Errorf("sitemap not carried: %q", site.Sitemap)
+	}
+	if len(site.Targets) != 1 {
+		t.Errorf("loaded %d targets, want only the page", len(site.Targets))
+	}
+}
+
+// Absent is not an error. A site that ships no sitemap is reported as
+// unassessed, which is a different statement from failing a check.
+func TestSitemapIsOptional(t *testing.T) {
+	root := writeTree(t, map[string]string{"index.html": "<html></html>"})
+	site, err := FromDir(root, Options{})
+	if err != nil {
+		t.Fatalf("a site with no sitemap failed to load: %v", err)
+	}
+	if site.Sitemap != nil {
+		t.Errorf("invented a sitemap: %q", site.Sitemap)
+	}
+}
+
+// The sitemap must not be the one unbounded entry in an otherwise bounded
+// archive, in either intake path.
+func TestSitemapIsSubjectToTheSizeLimit(t *testing.T) {
+	big := strings.Repeat("x", 500)
+	t.Run("dir", func(t *testing.T) {
+		root := writeTree(t, map[string]string{
+			"index.html":  "<html></html>",
+			"sitemap.xml": big,
+		})
+		if _, err := FromDir(root, Options{Limits: Limits{MaxFileBytes: 100}}); err == nil {
+			t.Error("an oversized sitemap was accepted")
+		}
+	})
+	t.Run("zip", func(t *testing.T) {
+		raw := buildZip(t, map[string]string{
+			"index.html":  "<html></html>",
+			"sitemap.xml": big,
+		})
+		if _, err := FromZip(bytes.NewReader(raw), int64(len(raw)), Options{Limits: Limits{MaxFileBytes: 100}}); err == nil {
+			t.Error("an oversized sitemap was accepted")
+		}
+	})
+}
+
+// A sitemap entry naming a path outside the archive root is refused like any
+// other escaping entry, rather than quietly becoming the site's sitemap.
+func TestEscapingSitemapEntryIsRefused(t *testing.T) {
+	raw := buildZip(t, map[string]string{
+		"index.html":     "<html></html>",
+		"../sitemap.xml": aSitemap,
+	})
+	if _, err := FromZip(bytes.NewReader(raw), int64(len(raw)), Options{}); err == nil {
+		t.Error("an escaping sitemap entry was accepted")
+	}
 }

@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"encoding/json"
+	"github.com/ffreis-org/ffreis-seo-core/pkg/gate"
 	"os"
 	"path/filepath"
 	"strings"
@@ -287,22 +288,23 @@ func TestChecksJSON(t *testing.T) {
 	if err := json.Unmarshal([]byte(stdout), &rows); err != nil {
 		t.Fatalf("not valid JSON: %v\n%s", err, stdout)
 	}
-	if len(rows) != 5 {
-		t.Fatalf("got %d rows, want 5: %+v", len(rows), rows)
+	// Checked against the policy rather than against a count. The count is
+	// already pinned in pkg/gate, where the mapping itself lives; what this
+	// command has to get right is reproducing it faithfully, and a second
+	// hardcoded total here only ever meant two edits for one change.
+	policy := gate.Default()
+	if len(rows) != len(policy.Classes) {
+		t.Fatalf("got %d rows, want %d: %+v", len(rows), len(policy.Classes), rows)
 	}
-	var blocking, advisory int
 	for _, row := range rows {
-		switch row.Class {
-		case "blocking":
-			blocking++
-		case "advisory":
-			advisory++
-		default:
-			t.Errorf("check %q has class %q, which is neither", row.Check, row.Class)
+		class, ok := policy.ClassOf(row.Check)
+		if !ok {
+			t.Errorf("printed %q, which the policy does not classify", row.Check)
+			continue
 		}
-	}
-	if blocking != 4 || advisory != 1 {
-		t.Errorf("got %d blocking and %d advisory, want 4 and 1", blocking, advisory)
+		if row.Class != class.String() {
+			t.Errorf("check %q printed as %q, policy says %q", row.Check, row.Class, class)
+		}
 	}
 }
 

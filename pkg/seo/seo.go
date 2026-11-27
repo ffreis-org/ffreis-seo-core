@@ -98,20 +98,20 @@ type Result struct {
 
 // AuditDir audits a built site on disk.
 func AuditDir(root string, req Request) (Result, error) {
-	targets, err := loader.FromDir(root, loader.Options{Langs: req.Langs, Limits: req.Limits})
+	site, err := loader.FromDir(root, loader.Options{Langs: req.Langs, Limits: req.Limits})
 	if err != nil {
 		return Result{}, err
 	}
-	return audit(targets, req)
+	return audit(site, req)
 }
 
 // AuditZip audits a built site in a zip archive, without extracting it.
 func AuditZip(r io.ReaderAt, size int64, req Request) (Result, error) {
-	targets, err := loader.FromZip(r, size, loader.Options{Langs: req.Langs, Limits: req.Limits})
+	site, err := loader.FromZip(r, size, loader.Options{Langs: req.Langs, Limits: req.Limits})
 	if err != nil {
 		return Result{}, err
 	}
-	return audit(targets, req)
+	return audit(site, req)
 }
 
 // AuditTargets audits pages a caller assembled itself — the seam a crawler
@@ -120,17 +120,21 @@ func AuditTargets(targets []outputcheck.Target, req Request) (Result, error) {
 	if len(targets) == 0 {
 		return Result{}, fmt.Errorf("%w: nothing to audit", loader.ErrNoPages)
 	}
-	return audit(targets, req)
+	// A caller assembling targets itself has no sitemap to offer, so the
+	// sitemap check is left unassessed rather than passed by default.
+	return audit(loader.Site{Targets: targets}, req)
 }
 
-func audit(targets []outputcheck.Target, req Request) (Result, error) {
-	suite, err := seorules.Suite(seorules.Options{BaseURL: req.BaseURL})
+func audit(site loader.Site, req Request) (Result, error) {
+	opts := seorules.Options{BaseURL: req.BaseURL, Sitemap: site.Sitemap}
+	suite, err := seorules.Suite(opts)
 	if err != nil {
 		return Result{}, err
 	}
 
+	targets := site.Targets
 	findings := suite.Run(targets)
-	assessed := seorules.Assessed(targets)
+	assessed := seorules.Assessed(targets, opts)
 
 	if req.Enricher != nil {
 		ctx := req.Context
