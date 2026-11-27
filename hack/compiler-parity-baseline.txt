@@ -1,0 +1,31 @@
+# compiler-parity baseline — see hack/verify-compiler-parity.sh
+#
+# SHA-256 of each lifted file AS IT STANDS IN THE COMPILER at the commit
+# this library was last reconciled against. These are NOT hashes of the
+# files in this repo: the two trees are not byte-identical (pkg/htmlscan
+# is extracted here), so hashing upstream is what lets the check work
+# with no normalisation table to hide drift inside.
+#
+# Regenerate ONLY after porting the upstream change and citing its PR:
+#   hack/verify-compiler-parity.sh main --update-baseline
+ref ffreis-org/ffreis-website-compiler 0739dd3396a651f26942a3f6d9814db4dafb5ada
+file internal/conventions/conventions.go 1b84263120c5b2870c88a276c8638b6eca197895235706d5730c18593bf12052
+file internal/conventions/conventions_test.go d56730e4c5fcab4c8b28eccde4377ad128386b4aa9b1211ece5708b2ec87cd73
+file internal/conventions/cssscan.go 7ce70975306df84d52b3980f7b6ab4416c58dd8f8452044826f79d15f62b5197
+file internal/conventions/htmlscan.go b054ffa9932fd1f302632b329a8142e4ce3db8fb5d85f0f28bb57ccaa8285929
+file internal/conventions/htmlscan_test.go d430d188e3a707dc894adca55ac5635129e7c10c958e6d17450bf17a74475348
+file internal/conventions/rules_assetrefs.go c6061a55636e71be9a4d52f51d7b1ba327ddce7ef107806028cfbf22fb594892
+file internal/conventions/rules_assetrefs_test.go 52c94042098c87f0f9af7b37d1916f3cdf0d9282e890418e00174986a990b69c
+file internal/conventions/rules_cleanurls.go 6fcaa71f2903c309f7d3450604c6d46368d84df07d0cbebb83e530b84cd69a63
+file internal/conventions/rules_cleanurls_test.go b329ca4a0c8320fa605d1938cd3911074b983fbce1d5cdb3183a98235afddd0d
+file internal/conventions/rules.go 5274c91309e91a9dd1fd155d08d900ceaa7bba628904469b16515d4b1741e31c
+file internal/conventions/rules_html.go 96c7a43fd371f9dee83d0dc09e76c1c1b2e9059a20c207666ecd09ca4e53de97
+file internal/conventions/rules_html_test.go 94e9e96460f86ffc82e9a641b4892de3c110f6dd9d3fd67d10e44d4d078e9b12
+file internal/linkcheck/linkcheck.go cc1fba45ce475559ea9f6b15f2272366e519d9f7d69fb50daae6eb85abb07d4a
+file internal/linkcheck/linkcheck_test.go 0ad68e3a01214f2e44b31adfa872697979e294b66f06194a51bef771f9ff9d64
+file internal/outputcheck/builtins.go 2f336e5cfde09730d2537738af829cc16c968c2425cb8d06181a7af86148e084
+file internal/outputcheck/outputcheck.go bfce75e0b1498b18b93de7c234b30ea59470ff61b0bd1cb96d6ed5d472e8dbaf
+file internal/outputcheck/outputcheck_test.go c86d1627a05780822b1f2492d2501743519989d6999c895adc84c01662f0f204
+file internal/outputcheck/presets.go dc539bce0125d244342044c9832a359137c40bb86ce646fc0502926ea0ae1257
+file internal/sitemap/sitemap_fuzz_test.go 813c28d66c17a018471afe4adeafbb831697dcabfafbcfbc59afd98b4e33f966
+file internal/sitemap/sitemap.go 801ac75dd544d22b515d82960dacb48b35be1d4bcdfb819db8ea40ee35e00034
