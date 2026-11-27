@@ -1,0 +1,21 @@
+remotes:
+  - git_url: https://github.com/FelipeFuhr/ffreis-platform-standards
+    ref: v1.6.0
+    configs:
+      - lefthook/base.yml
+      - lefthook/go.yml
+
+# NOTE (standards reconciliation pending): ffreis-platform-standards
+# lefthook/go.yml states that every make target it references is REQUIRED of a
+# repo that adopts it. This repo's Makefile currently provides `fmt-check` but
+# NOT `lint`, `quality-gates`, `build-all`, `mutation` or `fuzz`, and the
+# Makefile is owned by a parallel change, so it is deliberately untouched here.
+# Until those targets land:
+#   - pre-commit `lint` fails locally and in the Lefthook CI job
+#   - `lefthook run complex` / `lefthook run release` fail
+# See the PR description for the full list.
+pre-push:
+  parallel: false
+  commands:
+    quality-gates:
+      run: make quality-gates

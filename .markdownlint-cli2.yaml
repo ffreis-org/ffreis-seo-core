@@ -1,0 +1,39 @@
+# markdownlint-cli2 config, auto-discovered by the fleet's shared
+# general-markdownlint.yml CI workflow (no `config:` input is wired in
+# markdownlint.yml — this file is picked up by markdownlint-cli2 itself).
+# Without one, a fresh scaffold fails its own markdownlint job on the first
+# push over normal fleet house style, not actual problems.
+#
+# - MD013 (line-length) off — docs are not hand-wrapped at 80 columns and
+#   GitHub does not care about source line length; tables cannot be
+#   wrapped at all.
+# - MD029 (ol-prefix) off — fleet docs mix incrementing and lazy `1.`
+#   ordered lists; both are valid Markdown and GitHub renders them
+#   identically.
+# - MD031 (blanks-around-fences) / MD032 (blanks-around-lists) off — fleet
+#   house style nests fenced code blocks and lists inside list items
+#   without a blank line; GitHub renders both fine.
+# - MD040 (fenced-code-language) off — some fenced blocks (raw output,
+#   directory trees, shell transcripts) intentionally carry no language tag.
+# - MD041 (first-line-heading) off — .github/pull_request_template.md
+#   deliberately opens with '## Summary'; it is a fragment inserted into a
+#   PR body, not a document.
+# - MD060 (table-column-style) off — table pipe alignment is not
+#   hand-maintained; mixed compact/aligned styles are fine.
+#
+# Every other rule stays ON.
+ignores:
+  # Defensive excludes: vendored/dependency directories that must never be
+  # scanned, even if a future change adds markdown under them. Harmless
+  # no-ops for repos that don't have a given directory.
+  - .venv/**
+  - node_modules/**
+  - .git/**
+config:
+  MD013: false
+  MD029: false
+  MD031: false
+  MD032: false
+  MD040: false
+  MD041: false
+  MD060: false
