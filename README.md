@@ -1,15 +1,40 @@
 # ffreis-seo-core
 
-One Go library for every SEO check in the fleet, and the scoring layer a report
-needs on top of them. Zero dependencies outside the standard library except
-`gopkg.in/yaml.v3`, which only the conventions gate uses.
+One Go library for every SEO check in the fleet, and the public policy that says
+which of them fails a build. Zero dependencies outside the standard library
+except `gopkg.in/yaml.v3`, which only the conventions gate uses.
 
 ```bash
-seo check   --dist dist --base-url https://example.com          # CI gate; exit 1 on a defect
-seo report  --zip site.zip --base-url https://example.com       # the full report
-seo report  --dist dist --base-url https://example.com --free   # score and headlines only
-seo criteria                                                    # the declared scoring criteria
+seo check    --dist dist --base-url https://example.com          # CI gate; exit 1 on a defect
+seo findings --zip site.zip --base-url https://example.com --json # every finding, machine-readable
+seo checks                                                       # every check and its classification
 ```
+
+## Two repos
+
+This is the engine. The scoring criteria — the weights, the bands, the tier
+split and the sentences a reader is sold — are the SEO audit product's own and
+live in the private `ffreis-org/ffreis-seo-advisor`, split out of this module at
+commit `3dae8ae`.
+
+The split is not tidiness. This module's main consumer,
+`FelipeFuhr/ffreis-website-compiler`, is public, and a public Go module cannot
+import a private one and stay buildable. So the measurement goes public and the
+judgement does not.
+
+Three things cross the boundary, and each is load-bearing:
+
+| Contract | Direction | Why it is not optional |
+| --- | --- | --- |
+| `seo.Result.Assessed` | engine → advisor | Which checks had something to judge. A scorer cannot derive it: a single-language site produces no hreflang findings and so does a perfect one, and counting the first as a pass awards marks for absent functionality. |
+| `gate.Policy` | engine, alone | Blocking or advisory, per check. It decides builds, so it cannot depend on criteria a public repo is not allowed to hold. |
+| `enrich.Enricher` | worker → engine | Findings from checks that need a browser or a network, which this module deliberately owns neither of. |
+
+`seo findings --json` prints a `Result` whole, so the advisor can read this
+binary's output rather than linking the library.
+
+**This repo must never regrow a score, a weight, a band or reader-facing report
+copy.** See `AGENTS.md`.
 
 ## What it replaced
 
@@ -46,7 +71,8 @@ pkg/outputcheck  the engine: Check, Selector, CorpusCheck, Registry, Suite
 pkg/conventions  the CI gate's rule corpus, with its exceptions/baseline machinery
 pkg/seorules     the audit rule set: base-URL-aware and corpus-capable
 pkg/loader       dist dir / zip archive → []Target
-pkg/advisor      the declared criteria registry, scoring, and the tier split
+pkg/gate         the defect classification: which checks fail a build
+pkg/enrich       the port for checks that need a browser or a network
 pkg/seo          the façade: AuditDir, AuditZip, AuditTargets
 cmd/seo          the CLI
 ```
@@ -57,58 +83,73 @@ be expressed as a conventions `Rule` at all (they need a base URL or the whole
 corpus), and the gate's opt-in model is wrong for auditing a stranger's site.
 The duplication that actually cost something, two tokenizers, is gone.
 
-## The scoring criteria
+## Blocking vs. advisory
 
-A score is an estimate, and estimates drift. So the criteria are declared data
-in `pkg/advisor`, not a scoring function: one `Criterion` per dimension, each
-naming the check that feeds it, its weight, whether it is a **defect** or
-**discretionary**, and the hedged sentence a reader sees.
+`seo check`'s exit code used to be "the report has at least one scored item",
+which made the CI gate a function of the private scoring criteria. `pkg/gate`
+replaces that with a policy the engine can hold on its own: every check is
+either **blocking** — a defect with no reasonable alternative reading — or
+**advisory** — a judgement the site's owner is entitled to make differently,
+reported and never failing a build.
 
-Four guards keep it honest, each with a counterpart in the conventions gate
-where the same mistake was already made once:
+The two kinds of question are genuinely different. "How much is this costing
+me" is an estimate and needs weights. "Is this a defect or a choice" does not:
+whether a page declares a canonical URL is not a matter of opinion, and whether
+it ships a branded social preview image is, because that needs an asset only the
+owner can make. So the classification is derivable from the engine alone and
+carries no number, no band and no prose.
 
-1. **`Validate`** rejects a duplicate ID, a defect with no weight, a
-   discretionary criterion *with* weight, missing copy, and — mechanically — an
-   `Opportunity` that promises an outcome or forgets to hedge.
-2. **`ValidateAgainstChecks`** rejects a criterion fed by a check that does not
-   exist (it would score full marks forever) and a check that feeds no criterion
-   (its findings would be computed and dropped). This is a test, so adding a
-   check to the engine fails the build until it is scored or declared unscored.
-   It caught a real inconsistency during the initial build.
-3. **Applicability is reported, not inferred.** `seorules.Assessed` names the
-   checks that had something to judge. A single-language site produces no
-   hreflang findings and so does a perfect one; counting the first as a pass
-   awards marks for absent functionality. Unassessed criteria leave the
-   denominator and are listed by name in the report.
-4. **Bands must cover 0..1 in order**, so no score falls between two bands and
-   gets described by neither.
+`seo checks` prints the whole policy, and printing it validates it. The initial
+split was taken from the advisor registry at `3dae8ae`: defect criteria block,
+the discretionary one is advisory, and anything the registry had declared
+unscored would have been advisory too.
 
-`DefaultVersion` is cited in every report. Bump it in the same commit as any
-edit to a weight, a band or a piece of copy — two scores are only comparable
-when they cite the same version.
+### The guard
 
-### Defect vs. discretionary
+`Policy.ValidateAgainstChecks` is run from a test against the check names the
+live `seorules.Suite` actually builds, in both directions: a classified name
+that is not a real check, and a real check nothing classifies. **Adding a check
+to `pkg/seorules` fails the build until it is classified.** It replaces
+`advisor.ValidateAgainstChecks`, which held the same line for the score before
+the split, and it is not optional — see `AGENTS.md`.
 
-A report that scores a site down for a deliberate choice gets dismissed, and
-rightly. Whether a page declares a canonical URL is not a matter of opinion.
-Whether it ships a branded social preview image is: it needs an asset only the
-owner can make. Discretionary criteria appear in the report and never move the
-score. Each item also carries an `AskPrompt` that explicitly invites an
-assistant to disagree with the recommendation before implementing it.
+At runtime a finding from an unclassified check — which is how an enricher's
+findings arrive at a stale consumer — fails the gate and is reported as drift
+rather than as a decided defect. The alternative, passing on it, would turn
+every rename into a silent hole.
 
-### What this never claims
+### Applicability is reported, not inferred
 
-Nothing here measures rank, traffic, impressions, click-through or revenue, and
-no band is phrased as a prediction about any of them. See `advisor.Disclaimer`,
-which is one exported constant precisely so the claim cannot be softened in one
-surface and not another.
+`seorules.Assessed` names the checks that had something to judge, and
+`seo.Result` carries it. A single-language site produces no hreflang findings
+and so does a perfect one; "the gate ran and found nothing" and "the gate had
+nothing to run" look identical in a log, and only one of them is a pass. Both
+the CLI and the library say which checks were skipped rather than leaving a
+reader to assume.
 
-## Tiers
+## The enricher port
 
-`advisor.Report` carries everything. `Report.Free()` returns a `FreeReport` —
-a **separate type**, not a flag, so the paid fields are structurally absent. A
-boolean one call site forgets to check leaks the thing being sold; a type with
-no `Fix` field cannot.
+Rendering performance, accessibility against a real layout and HTML validity by
+the W3C's own parser cannot be answered without a browser or a network, and this
+module owns neither — that is what lets the same audit run in a CI job, a
+Lambda, a container and a test and reach the same verdict. The product's
+container worker runs Lighthouse, axe and vnu.
+
+`pkg/enrich` declares the seam so the worker does not have to invent one. An
+enricher returns findings named by check, plus the checks it assessed, and its
+check names are classified by `pkg/gate` like any other. A failing enricher
+returns an error wrapped in `enrich.ErrFailed`: a browser that would not start
+must not read as a page with nothing wrong with it. The package contains no tool
+invocation, no exec and no HTTP client, and must not acquire one.
+
+## What this never claims
+
+Nothing here measures rank, traffic, impressions, click-through or revenue. The
+inputs are structural properties of the HTML that was submitted; a page can
+satisfy every check and rank nowhere. The hedged, reader-facing version of that
+statement is one exported constant in the advisor, precisely so the claim cannot
+be softened in one surface and not another — but it is not softened here either,
+because nothing here is phrased as a prediction in the first place.
 
 ## Untrusted input
 
@@ -122,12 +163,12 @@ file count is capped.
 ## Development
 
 ```bash
-make ci     # fmt, vet, test -race -shuffle=on, coverage
+make ci     # fmt, vet, build, test -race -shuffle=on, coverage
 ```
 
-Every package is above the fleet's 75% coverage floor. `pkg/sitemap` arrived
-from the lift with 69% and only a fuzz test; it now has unit tests and sits at
-94%.
+Every package is above the fleet's 75% coverage floor; `pkg/gate` and
+`pkg/enrich` are at 100%. `pkg/sitemap` arrived from the lift with 69% and only
+a fuzz test; it now has unit tests and sits at 94%.
 
 Writing them surfaced two things about its hand-rolled YAML parser, both
 recorded in the tests and **deliberately not fixed**: a list marker alone on
