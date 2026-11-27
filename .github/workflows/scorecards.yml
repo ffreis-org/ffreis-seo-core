@@ -5,11 +5,15 @@ name: Scorecard supply-chain security
 # stale v1.3.2 to the current standard a06d6814 (v2.0.3).
 #
 # OpenSSF Scorecard's publishing path (the results badge and the SARIF upload)
-# only works on PUBLIC repositories with code scanning enabled. This repo is
-# private today and is about to be flipped public under ffreis-org, so the
-# job is wired for that end state with `upload-sarif: false` until then --
-# the same measured reason as every scanner in devops-security.yml, where
-# the full explanation lives. Set back to true on the public flip.
+# only works on PUBLIC repositories with code scanning enabled.
+#
+# This file was written expecting a flip to public under ffreis-org. That flip
+# was decided against on 2026-11-27 and the repo stays private, so the job is
+# now guarded on visibility instead of merely having `upload-sarif: false`:
+# Scorecard on a private repo cannot publish and several of its checks cannot
+# run, so it is noise rather than signal. The guard activates by itself if
+# visibility ever changes, at which point `upload-sarif` should go back to
+# true. Same idiom as dependency-review.yml and sonar.yml.
 
 on:
   branch_protection_rule:
@@ -33,6 +37,7 @@ concurrency:
 
 jobs:
   scorecard:
+    if: ${{ github.event.repository.private == false }}
     uses: FelipeFuhr/ffreis-workflows-general/.github/workflows/general-scorecard-publish.yml@a06d6814d8feed5092a9532297a05b52859cedff # v2.0.3
     with:
       upload-sarif: false
