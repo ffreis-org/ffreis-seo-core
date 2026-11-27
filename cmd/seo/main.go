@@ -44,6 +44,65 @@ const (
 	exitError    = 3
 )
 
+// errWriter is the report surface: a writer that remembers its first write
+// error so a long print path need not check every call, and is checked once at
+// the end.
+//
+// This exists because the two output paths disagreed. `--json` routed through
+// encode() and returned exitError when a write failed, while the text path
+// called fmt.Fprint* and discarded every error — so the same broken pipe or
+// full disk produced "could not run" in JSON and a silent, truncated report
+// with an exit code of 0 in text. For a gate whose output IS the product, a CI
+// log that lost the findings must not read as clean.
+type errWriter struct {
+	w   io.Writer
+	err error
+}
+
+func (e *errWriter) printf(format string, a ...any) {
+	if e.err != nil {
+		return
+	}
+	_, e.err = fmt.Fprintf(e.w, format, a...)
+}
+
+func (e *errWriter) println(a ...any) {
+	if e.err != nil {
+		return
+	}
+	_, e.err = fmt.Fprintln(e.w, a...)
+}
+
+func (e *errWriter) print(a ...any) {
+	if e.err != nil {
+		return
+	}
+	_, e.err = fmt.Fprint(e.w, a...)
+}
+
+// flush reports a lost report as exitError, matching what the --json path has
+// always done for the identical failure.
+func (e *errWriter) flush(stderr io.Writer) int {
+	if e.err != nil {
+		warnf(stderr, "seo: %v\n", e.err)
+		return exitError
+	}
+	return exitOK
+}
+
+// warnf and warnln write diagnostics to stderr.
+//
+// The error is dropped deliberately, and only here: failing to report a
+// failure is not itself actionable, and escalating it would turn a usage
+// message into a different exit code. Report surfaces use errWriter instead.
+func warnf(w io.Writer, format string, a ...any) {
+	_, _ = fmt.Fprintf(w, format, a...)
+}
+
+func warnln(w io.Writer, a ...any) {
+	_, _ = fmt.Fprintln(w, a...)
+}
+
 func main() {
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
 }
@@ -64,14 +123,18 @@ func run(args []string, stdout, stderr io.Writer) int {
 		usage(stdout)
 		return exitOK
 	default:
-		fmt.Fprintf(stderr, "seo: unknown command %q\n\n", args[0])
+		warnf(stderr, "seo: unknown command %q\n\n", args[0])
 		usage(stderr)
 		return exitUsage
 	}
 }
 
+// usage goes to stdout for `--help` and to stderr beside an error. Either way
+// it is a usage message rather than a report, so a failed write is dropped: an
+// unwritable --help must still exit 0, and an unwritable usage error must still
+// exit 2.
 func usage(w io.Writer) {
-	fmt.Fprint(w, `seo — audit a built static site
+	_, _ = fmt.Fprint(w, `seo — audit a built static site
 
   seo check    --base-url URL (--dist DIR | --zip FILE) [flags]   gate; exit 1 on a defect
   seo findings --base-url URL (--dist DIR | --zip FILE) [flags]   every finding, and what was assessed
@@ -132,25 +195,25 @@ func loadFlagsAndAudit(name string, args []string, stderr io.Writer) (seo.Result
 func checkFlags(f auditFlags, stderr io.Writer) int {
 	switch {
 	case f.baseURL == "":
-		fmt.Fprintln(stderr, "seo: --base-url is required")
+		warnln(stderr, "seo: --base-url is required")
 		return exitUsage
 	case f.dist == "" && f.zipPath == "":
-		fmt.Fprintln(stderr, "seo: one of --dist or --zip is required")
+		warnln(stderr, "seo: one of --dist or --zip is required")
 		return exitUsage
 	case f.dist != "" && f.zipPath != "":
-		fmt.Fprintln(stderr, "seo: --dist and --zip are mutually exclusive")
+		warnln(stderr, "seo: --dist and --zip are mutually exclusive")
 		return exitUsage
 	}
 	return exitOK
 }
 
 func reportAuditError(err error, stderr io.Writer) int {
-	fmt.Fprintf(stderr, "seo: %v\n", err)
+	warnf(stderr, "seo: %v\n", err)
 	// A corpus with no pages is the most common operator mistake — pointing at
 	// the source tree rather than the build — so it is named as that rather
 	// than reported as a bare error.
 	if errors.Is(err, loader.ErrNoPages) {
-		fmt.Fprintln(stderr, "      Point --dist at the built output (the directory holding index.html), not the source tree.")
+		warnln(stderr, "      Point --dist at the built output (the directory holding index.html), not the source tree.")
 	}
 	return exitError
 }
@@ -181,11 +244,15 @@ func doCheck(args []string, stdout, stderr io.Writer) int {
 	verdict := gate.Default().Verdict(result.Findings)
 	if f.asJSON {
 		if err := encode(stdout, result); err != nil {
-			fmt.Fprintf(stderr, "seo: %v\n", err)
+			warnf(stderr, "seo: %v\n", err)
 			return exitError
 		}
 	} else {
-		writeVerdict(stdout, result, verdict)
+		out := &errWriter{w: stdout}
+		writeVerdict(out, result, verdict)
+		if code := out.flush(stderr); code != exitOK {
+			return code
+		}
 	}
 	if verdict.Failed() {
 		return exitFindings
@@ -203,16 +270,17 @@ func doFindings(args []string, stdout, stderr io.Writer) int {
 	}
 	if f.asJSON {
 		if err := encode(stdout, result); err != nil {
-			fmt.Fprintf(stderr, "seo: %v\n", err)
+			warnf(stderr, "seo: %v\n", err)
 			return exitError
 		}
 		return exitOK
 	}
-	writeCoverage(stdout, result)
-	fmt.Fprintln(stdout)
+	out := &errWriter{w: stdout}
+	writeCoverage(out, result)
+	out.println()
 	if len(result.Findings) == 0 {
-		fmt.Fprintln(stdout, "No findings in what was checked.")
-		return exitOK
+		out.println("No findings in what was checked.")
+		return out.flush(stderr)
 	}
 	policy := gate.Default()
 	for _, finding := range result.Findings {
@@ -221,9 +289,9 @@ func doFindings(args []string, stdout, stderr io.Writer) int {
 		if !ok {
 			label = "unclassified"
 		}
-		fmt.Fprintf(stdout, "  %-12s %s\n", label, finding)
+		out.printf("  %-12s %s\n", label, finding)
 	}
-	return exitOK
+	return out.flush(stderr)
 }
 
 func encode(w io.Writer, v any) error {
@@ -238,10 +306,10 @@ func encode(w io.Writer, v any) error {
 // narrow audit from a clean one, and the two are not the same claim. The
 // unassessed list is derived from the policy rather than from the findings, for
 // the same reason the library reports applicability instead of inferring it.
-func writeCoverage(w io.Writer, result seo.Result) {
-	fmt.Fprintf(w, "%d page(s) audited.\n", result.PagesAudited)
+func writeCoverage(w *errWriter, result seo.Result) {
+	w.printf("%d page(s) audited.\n", result.PagesAudited)
 	known := gate.Default().Names()
-	fmt.Fprintf(w, "Assessed %d of %d checks: %s\n",
+	w.printf("Assessed %d of %d checks: %s\n",
 		len(result.Assessed), len(known), join(result.Assessed))
 	var skipped []string
 	for _, name := range known {
@@ -250,39 +318,39 @@ func writeCoverage(w io.Writer, result seo.Result) {
 		}
 	}
 	if len(skipped) > 0 {
-		fmt.Fprintf(w, "Not assessed (nothing on this site exercised them): %s\n", join(skipped))
+		w.printf("Not assessed (nothing on this site exercised them): %s\n", join(skipped))
 	}
 }
 
-func writeVerdict(w io.Writer, result seo.Result, verdict gate.Verdict) {
+func writeVerdict(w *errWriter, result seo.Result, verdict gate.Verdict) {
 	writeCoverage(w, result)
-	fmt.Fprintln(w)
+	w.println()
 
 	writeGroup(w, "Blocking — these fail the build", verdict.Blocking)
 	writeGroup(w, "Advisory — reported, and never fails the build", verdict.Advisory)
 	if len(verdict.Unclassified) > 0 {
-		fmt.Fprintf(w, "WARNING: findings from checks this binary's policy does not classify: %s\n",
+		w.printf("WARNING: findings from checks this binary's policy does not classify: %s\n",
 			join(verdict.UnclassifiedChecks()))
-		fmt.Fprintln(w, "         They fail the build, because an unknown check is more likely a defect than a matter of taste.")
+		w.println("         They fail the build, because an unknown check is more likely a defect than a matter of taste.")
 		writeGroup(w, "Unclassified", verdict.Unclassified)
 	}
 
 	if !verdict.Failed() {
-		fmt.Fprintln(w, "No defects found in what was checked.")
+		w.println("No defects found in what was checked.")
 		return
 	}
-	fmt.Fprintf(w, "%d defect(s) — failing.\n", len(verdict.Blocking)+len(verdict.Unclassified))
+	w.printf("%d defect(s) — failing.\n", len(verdict.Blocking)+len(verdict.Unclassified))
 }
 
-func writeGroup(w io.Writer, title string, findings []outputcheck.Finding) {
+func writeGroup(w *errWriter, title string, findings []outputcheck.Finding) {
 	if len(findings) == 0 {
 		return
 	}
-	fmt.Fprintf(w, "%s (%d):\n", title, len(findings))
+	w.printf("%s (%d):\n", title, len(findings))
 	for _, finding := range findings {
-		fmt.Fprintf(w, "  %s\n", finding)
+		w.printf("  %s\n", finding)
 	}
-	fmt.Fprintln(w)
+	w.println()
 }
 
 // checkLine is one row of `seo checks`.
@@ -306,7 +374,7 @@ func doChecks(args []string, stdout, stderr io.Writer) int {
 	// The command validates before printing, so `seo checks` doubles as the
 	// one-command check that the shipped policy is sound.
 	if err := policy.Validate(); err != nil {
-		fmt.Fprintf(stderr, "seo: %v\n", err)
+		warnf(stderr, "seo: %v\n", err)
 		return exitError
 	}
 	rows := make([]checkLine, 0, len(policy.Classes))
@@ -316,21 +384,22 @@ func doChecks(args []string, stdout, stderr io.Writer) int {
 	}
 	if *asJSON {
 		if err := encode(stdout, rows); err != nil {
-			fmt.Fprintf(stderr, "seo: %v\n", err)
+			warnf(stderr, "seo: %v\n", err)
 			return exitError
 		}
 		return exitOK
 	}
+	out := &errWriter{w: stdout}
 	for _, row := range rows {
-		fmt.Fprintf(stdout, "%-28s %s\n", row.Check, row.Class)
+		out.printf("%-28s %s\n", row.Check, row.Class)
 	}
-	fmt.Fprint(stdout, `
+	out.print(`
 Blocking is a defect with no reasonable alternative reading. Advisory is a
 judgement the site's owner is entitled to make differently: it is reported and
 never fails the build. Scoring — weights, bands and what any of this is worth
 — is not this binary's concern.
 `)
-	return exitOK
+	return out.flush(stderr)
 }
 
 func join(names []string) string {

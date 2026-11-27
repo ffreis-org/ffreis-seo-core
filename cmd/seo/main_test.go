@@ -380,3 +380,72 @@ func TestNoRemedyProseInAnyOutput(t *testing.T) {
 		}
 	}
 }
+
+// failWriter fails every write, standing in for a broken pipe or a full disk.
+type failWriter struct{ err error }
+
+func (f failWriter) Write([]byte) (int, error) { return 0, f.err }
+
+// A report that could not be written must not exit 0.
+//
+// The two output paths used to disagree: --json routed through encode() and
+// returned exitError when a write failed, while the text path discarded every
+// Fprint error — so an unwritable stdout produced "could not run" in JSON and a
+// silent, truncated report with a success exit code in text. For a gate whose
+// output IS the product, a CI log that lost the findings must not read as clean.
+func TestLostReportIsNotSuccess(t *testing.T) {
+	clean := siteDir(t, map[string]string{"index.html": goodPage()})
+	broken := siteDir(t, map[string]string{"index.html": barePage()})
+	oops := failWriter{err: os.ErrClosed}
+
+	cases := []struct {
+		name string
+		args []string
+	}{
+		{"check text, clean", []string{"check", "--dist", clean, "--base-url", "https://example.com"}},
+		{"check text, defect", []string{"check", "--dist", broken, "--base-url", "https://example.com"}},
+		{"check json", []string{"check", "--dist", clean, "--base-url", "https://example.com", "--json"}},
+		{"findings text, clean", []string{"findings", "--dist", clean, "--base-url", "https://example.com"}},
+		{"findings text, findings", []string{"findings", "--dist", broken, "--base-url", "https://example.com"}},
+		{"findings json", []string{"findings", "--dist", clean, "--base-url", "https://example.com", "--json"}},
+		{"checks text", []string{"checks"}},
+		{"checks json", []string{"checks", "--json"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var errOut bytes.Buffer
+			if got := run(tc.args, oops, &errOut); got != exitError {
+				t.Errorf("exit = %d, want %d (a lost report must not be reported as success)", got, exitError)
+			}
+			// The reason is reported on stderr, which is still writable.
+			if !strings.Contains(errOut.String(), "seo: ") {
+				t.Errorf("stderr = %q, want it to name the write failure", errOut.String())
+			}
+		})
+	}
+}
+
+// A failing stderr must not change the exit code: escalating a failure to
+// report a failure would turn a usage error into "could not run".
+func TestUnwritableStderrDoesNotChangeTheExitCode(t *testing.T) {
+	oops := failWriter{err: os.ErrClosed}
+	var out bytes.Buffer
+	cases := []struct {
+		name string
+		args []string
+		want int
+	}{
+		{"no arguments", nil, exitUsage},
+		{"unknown command", []string{"frobnicate"}, exitUsage},
+		{"missing base-url", []string{"check", "--dist", "."}, exitUsage},
+		{"missing source", []string{"check", "--base-url", "https://example.com"}, exitUsage},
+		{"missing directory", []string{"findings", "--dist", "/nonexistent", "--base-url", "https://example.com"}, exitError},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := run(tc.args, &out, oops); got != tc.want {
+				t.Errorf("exit = %d, want %d", got, tc.want)
+			}
+		})
+	}
+}
