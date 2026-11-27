@@ -5,9 +5,10 @@ structural site checks, plus the public policy that decides which of them fails
 a build. Consumed by `ffreis-website-compiler` (the CI gate),
 `ffreis-workflows-website` (the reusable workflow), and the SEO audit product.
 
-Read `README.md` first: it records what was lifted from where, the two defects
-the Python port fixed, why there are two rule corpora, and the three contracts
-that cross the repo boundary.
+Read `README.md` first: it records what was lifted from where, how that lift
+then **drifted** and how to detect the next one, the two defects the Python port
+fixed, why there are two rule corpora, and the three contracts that cross the
+repo boundary.
 
 ## The split
 
@@ -37,6 +38,60 @@ reports what it measured and whether each finding blocks; everything downstream
 of that is the advisor's. A test in `cmd/seo` asserts that no remedy prose
 appears on any output path, and `seo report` and `seo criteria` are asserted to
 stay gone.
+
+## The lifted packages: this repo is upstream now
+
+`pkg/outputcheck`, `pkg/conventions`, `pkg/linkcheck` and `pkg/sitemap` were
+lifted verbatim out of `ffreis-website-compiler/internal/`. The standing rule,
+and it is not negotiable:
+
+> **A change to any of those four packages lands HERE first, and the compiler
+> consumes it by pinned tag.** Never the other direction, never both.
+
+This is written down because the other direction already happened. The compiler
+kept developing after the lift and nothing required its changes to come here, so
+for five weeks this library was *behind its own source*: `pkg/linkcheck` had
+lost a whole parameter (compiler PR #167), `pkg/conventions` a whole rule
+(#165) — which made a compiler built against this library fail outright on
+`knowalchemy-website` — and `no-html-extension-urls` still carried remediation
+advice the compiler had reverted (#159) because following it publishes an
+indexing leak. All three are closed; the point is that none of them had to
+happen, and a second repo holding the authoritative copy is how they did.
+
+A fix "just in the compiler because that is where it was noticed" forks these
+packages again. Port it here, cite the compiler PR, then tag.
+
+### Verifying it — and why the obvious checks do not
+
+Run `hack/verify-compiler-parity.sh` before tagging a release the compiler will
+pin, and after porting anything into these four packages
+(`--update-baseline` in the same change). Do **not** substitute either of the
+checks that look equivalent, because both are vacuous:
+
+- **This repo's own suite proves nothing** about drift. Its tests for these
+  packages are the lifted ones; they test the lifted behaviour and are
+  satisfied by it.
+- **The compiler's suite after adoption proves nothing either.** Every test for
+  these packages lives *inside* the package, so deleting `internal/conventions`
+  deletes exactly the tests that could have failed. A measured four-package
+  swap went 914 test results → 723 with **zero failures**, which any library at
+  all would have produced. Do not report that shape of result as evidence.
+
+The harness runs the inverse check — the compiler's own unchanged `_test.go`
+files, import line rewritten and nothing else, compiled and run against `pkg/`
+— plus an upstream-change ledger in `hack/compiler-parity-baseline.txt` for
+drift no test would catch. `#159` is why the ledger exists: it changed no API
+and broke no test, because no test asserted on a remediation string.
+
+**Remediation prose is behaviour.** It is the only part of a finding a human
+acts on, and it is the part a green suite cannot see. A rule whose advice has a
+known-wrong version gets a test pinning the text, as
+`pkg/conventions/remediation_test.go` now does for `no-html-extension-urls` —
+from both sides, asserting the corrected sentence is present *and* the reverted
+one absent, since the two can coexist in one paragraph.
+
+It is not in `make ci`: it needs network and `gh` auth. That is a deliberate
+tradeoff, not an oversight — it means the check has to be run, so run it.
 
 ## The invariant this repo exists to hold
 
@@ -134,9 +189,15 @@ found".
 - [ ] `ffreis-org/ffreis-seo-advisor` pins this module and consumes
       `seo.Result` — or `seo findings --json`, which is the same contract
       without the link.
-- [ ] `ffreis-website-compiler` imports `pkg/conventions` pinned and deletes
-      `internal/{outputcheck,conventions,linkcheck,sitemap}`. Its public API is
-      unchanged, so this should verify as a no-op on its test suite.
+- [ ] `ffreis-website-compiler` imports all four pinned and deletes
+      `internal/{outputcheck,conventions,linkcheck,sitemap}`. **Do not verify
+      that by running the compiler's suite** — deleting those directories
+      deletes their tests, so the run is green by construction (measured: 914
+      results → 723, zero failures). The evidence is
+      `hack/verify-compiler-parity.sh`, which is currently green on all four.
+      Note `linkcheck.Validate`/`ValidateAndReport` take the 4th
+      `runtimePrefixes` parameter the compiler already passes, so its call
+      sites need no edit; a consumer still on the 3-parameter form does.
 - [ ] `ffreis-workflows-website/.github/workflows/website-quality-seo.yml`
       replaces its five Python heredocs with `seo check`. All five now have a
       Go counterpart: `05-sitemap.py` was the last one missing and is ported as
@@ -150,12 +211,17 @@ found".
 - [ ] `pkg/sitemap`'s YAML parser rejects a list marker alone on its line
       (`-` alone, and equally `-` followed by a space), because `parseLine`
       trims before testing for the marker-plus-space prefix, and the
-      resulting error names the *following* line. Fix it
-      **after** the compiler is on this module, so the lift stays verifiable
-      as a no-op — which, now that this repo stays private and the compiler is
-      public, may never happen. If the compiler's visibility is not changed,
-      that precondition is unreachable and this should be fixed on its own
-      merits instead of waiting. `startNewURLItem`'s `itemKV == ""` branch is dead code for
+      resulting error names the *following* line. Fix it **after** the
+      compiler is on this module — not because the lift must "stay verifiable
+      as a no-op" (that check is vacuous, see above) but because a divergence
+      from the compiler's parser is one somebody then has to reconcile, and
+      `pkg/sitemap` has the thinnest parity evidence of the four: upstream
+      holds only a fuzz target for it.
+      That said, now that this repo stays private and the compiler is public,
+      "after the compiler is on this module" may never arrive. If the
+      visibility decision does not change it, fix this on its own merits
+      rather than waiting for a precondition that cannot be met.
+      `startNewURLItem`'s `itemKV == ""` branch is dead code for
       the same reason and goes with it. Pinned by
       `TestLoadConfigRejectsAListMarkerAloneOnItsLine`.
 
