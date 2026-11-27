@@ -1,0 +1,2 @@
+go test fuzz v1
+string("/|en\n<!DOCTYPE html><html><head><link rel=\"alternate\" hreflang=\"en\" href=\"https://example.com/\"><link rel=\"alternate\" hreflang=\"pt\" href=\"https://example.com/pt/\"></head><body><h1>h</h1></body></html>\n===\n/pt/|pt\n<!DOCTYPE html><html><head><link rel=\"alternate\" hreflang=\"en\" href=\"https://example.com/\"><link rel=\"alternate\" hreflang=\"pt\" href=\"https://example.com/pt/\"></head><body><h1>h</h1></body></html>")
