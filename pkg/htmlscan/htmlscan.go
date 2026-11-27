@@ -85,8 +85,17 @@ func Tokenize(s string) []Tag {
 			continue
 		}
 
-		tag, end, ok := parseTag(s, i, line)
-		if !ok {
+		tag, end, outcome := parseTag(s, i, line)
+		switch outcome {
+		case tagUnterminated:
+			// The scan ran to EOF inside the tag, so this '<' opens nothing.
+			// Retrying at i+1 would re-scan the same bytes for every
+			// remaining '<': 2MiB of `<a "` is ~500k scans of ~2MiB each,
+			// which is the second of the two quadratics. Stopping is also
+			// what a browser does -- EOF in a tag drops the partial tag and
+			// ends tokenization, it does not resume one byte later.
+			return tags
+		case tagNotAName:
 			i++
 			continue
 		}
@@ -127,9 +136,21 @@ func skipNonTag(s string, i int) (int, bool) {
 	return 0, false
 }
 
+// tagOutcome says why parseTag produced no tag, so Tokenize can tell a
+// recoverable stray '<' from the end of anything readable.
+type tagOutcome int
+
+const (
+	tagParsed tagOutcome = iota
+	// tagNotAName is a '<' not followed by a name: literal text, skip it.
+	tagNotAName
+	// tagUnterminated is a tag whose '>' never arrived before EOF.
+	tagUnterminated
+)
+
 // parseTag reads one tag starting at s[i] == '<'. It returns the tag and the
 // offset just past its '>'.
-func parseTag(s string, i, line int) (Tag, int, bool) {
+func parseTag(s string, i, line int) (Tag, int, tagOutcome) {
 	j := i + 1
 	closing := false
 	if j < len(s) && s[j] == '/' {
@@ -141,7 +162,7 @@ func parseTag(s string, i, line int) (Tag, int, bool) {
 		j++
 	}
 	if j == nameStart {
-		return Tag{}, 0, false // "<" followed by something that is not a name
+		return Tag{}, 0, tagNotAName
 	}
 	name := strings.ToLower(s[nameStart:j])
 
@@ -164,12 +185,12 @@ func parseTag(s string, i, line int) (Tag, int, bool) {
 				Attr:    parseAttrs(s[attrStart:j]),
 				Line:    line,
 				Offset:  i,
-			}, j + 1, true
+			}, j + 1, tagParsed
 		default:
 			j++
 		}
 	}
-	return Tag{}, 0, false // unterminated tag
+	return Tag{}, 0, tagUnterminated
 }
 
 func isNameByte(c byte, first bool) bool {
@@ -246,24 +267,64 @@ func isSpaceByte(c byte) bool {
 // indexCloseTag finds the offset of this element's end tag at or after i, so
 // the caller can jump over raw text. The end tag itself is left in place to be
 // tokenized, keeping depth tracking balanced.
+//
+// It compares bytes in s directly instead of searching a lowercased copy of
+// the whole document. Two reasons, both found the hard way:
+//
+//   - strings.ToLower is not length-preserving. U+023A is two bytes and
+//     lowercases to three; U+212A is three and lowercases to one. An offset
+//     found in the copy therefore does not address the same byte in the
+//     original. One such rune in a <title> was enough to slide the resume
+//     point past </title> -- losing every head tag after it, so a page
+//     carrying all five of them was reported as missing all five -- or past
+//     the end of the string, panicking the caller mid-audit.
+//   - It lowercased the entire input once per raw-text element. A document
+//     with 40k <script> tags did that 40k times, which is the first of the
+//     two quadratics.
+//
+// Tag names are ASCII by construction (see isNameByte), so an ASCII-only
+// fold is not a shortcut here: it is the whole point.
 func indexCloseTag(s string, i int, name string) int {
-	lower := strings.ToLower(s)
-	needle := "</" + name
 	for from := i; from < len(s); {
-		k := strings.Index(lower[from:], needle)
+		k := strings.IndexByte(s[from:], '<')
 		if k < 0 {
 			return -1
 		}
 		k += from
-		after := k + len(needle)
+		from = k + 1
+
+		if k+1 >= len(s) || s[k+1] != '/' {
+			continue
+		}
+		after := k + 2 + len(name)
+		if after > len(s) || !equalASCIIFold(s[k+2:after], name) {
+			continue
+		}
 		// Require a tag boundary so "</style" does not match a hypothetical
 		// "</styles" element.
-		if after >= len(s) || s[after] == '>' || s[after] == '/' || isSpaceByte(s[after]) {
+		if after == len(s) || s[after] == '>' || s[after] == '/' || isSpaceByte(s[after]) {
 			return k
 		}
-		from = after
 	}
 	return -1
+}
+
+// equalASCIIFold reports whether got equals want ignoring ASCII case. want is
+// already lowercased by parseTag.
+func equalASCIIFold(got, want string) bool {
+	if len(got) != len(want) {
+		return false
+	}
+	for i := 0; i < len(got); i++ {
+		c := got[i]
+		if c >= 'A' && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		if c != want[i] {
+			return false
+		}
+	}
+	return true
 }
 
 // ElementIDs returns every id attribute value in the document, so a rule can
