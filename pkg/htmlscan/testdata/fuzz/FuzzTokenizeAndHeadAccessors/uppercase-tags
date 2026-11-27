@@ -1,0 +1,2 @@
+go test fuzz v1
+string("<DIV ID=\"A\"><SCRIPT>x</SCRIPT><META NAME=\"ROBOTS\" CONTENT=\"index\"></DIV>")

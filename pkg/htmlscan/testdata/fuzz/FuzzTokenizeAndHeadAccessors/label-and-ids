@@ -1,0 +1,2 @@
+go test fuzz v1
+string("<label for=\"x\"><input id=\"x\"></label><label for=\"missing\"></label><p aria-describedby=\"x missing  other\" id=\"\">t</p>")

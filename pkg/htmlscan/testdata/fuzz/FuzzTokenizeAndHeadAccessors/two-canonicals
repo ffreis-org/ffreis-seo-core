@@ -1,0 +1,2 @@
+go test fuzz v1
+string("<link rel=\"canonical\" href=\"https://a.test/\"><link rel=\"CANONICAL\" href=\"https://b.test/\">")

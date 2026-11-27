@@ -1,0 +1,2 @@
+go test fuzz v1
+string("<textarea><div>not a tag</div></textarea><p>after</p>")
