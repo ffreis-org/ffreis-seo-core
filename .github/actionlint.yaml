@@ -1,0 +1,10 @@
+# Baseline actionlint config for the ffreis fleet.
+#
+# Not shipped by the go-library copier template (it is in go-cli's), but needed
+# here for the same reason: devops-automation.yml gates its three jobs on
+# `vars.SCORECARD_ENABLED` / `vars.STALE_ENABLED` / `vars.RELEASE_PLEASE_ENABLED`,
+# and an actionlint invocation configured with a config-variables allowlist
+# reports every one of them as an undefined variable.
+self-hosted-runner:
+  labels: []
+config-variables: null   # allow any ${{ vars.* }} without 'undefined' errors
