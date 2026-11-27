@@ -1,0 +1,11 @@
+# scan-fix(typos): "mis-" is a legitimate English prefix, not a misspelling.
+# typos' identifier splitter tokenizes "mis-read" and "AMisZippedProject" into
+# the bare fragment "mis" and flags it against "miss"/"mist". Both uses are
+# correct as written: the tokenizer note in pkg/htmlscan describes not
+# MIS-READING a comment or a '<' in script text, and
+# TestAuditDirReportsAMisZippedProject covers a MIS-ZIPPED archive.
+# Allowlisting the fragment beats scattering inline disable comments, and beats
+# rewording correct prose to satisfy a tokenizer.
+[default.extend-words]
+mis = "mis"
+Mis = "Mis"
