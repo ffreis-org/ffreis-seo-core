@@ -432,3 +432,13 @@ func TestEscapingSitemapEntryIsRefused(t *testing.T) {
 		t.Error("an escaping sitemap entry was accepted")
 	}
 }
+
+// NOTE: there is deliberately no test for the 2^63 declared-size case.
+//
+// An int64 conversion of UncompressedSize64 wraps negative there, so the
+// cheap pre-check is skipped -- but readCapped then refuses on bytes actually
+// read, and a header claiming 2^63 bytes cannot be backed by real content, so
+// the archive is corrupt and FromZip fails either way. A black-box test
+// written for it passes against both the correct and the incorrect
+// comparison, for the wrong reason. That indistinguishability is the point:
+// it is why this is a bypassable pre-check rather than a zip-bomb hole.

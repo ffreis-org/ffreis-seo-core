@@ -142,7 +142,10 @@ found".
 
 Fleet standards: hooks and CI consumed from `ffreis-platform-standards` /
 `ffreis-workflows-go` by pinned reference. `make ci` runs the local gate.
-(There is no `make setup` or `make lefthook-install` target, despite what
-earlier revisions of this file claimed; hook installation is not wired up yet.) Go module path is
+
+Hooks install with `make lefthook-install` (or `make setup`), which arrive with
+the standards adoption in PR #2. If your checkout has no such target, that PR
+has not landed yet — earlier revisions of this file claimed `make setup`
+existed when it did not, so check rather than assume. Go module path is
 `github.com/ffreis-org/ffreis-seo-core`. Every package stays above the fleet's
 75% coverage floor.
