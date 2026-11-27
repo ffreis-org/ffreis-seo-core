@@ -448,6 +448,9 @@ func (h hreflangReciprocal) CheckAll(targets []outputcheck.Target) []outputcheck
 				continue // an off-site alternate is a legitimate choice, not a defect
 			}
 			if _, audited := byRoute[route]; !audited {
+				if outsideThisInput(route, byRoute) {
+					continue
+				}
 				findings = append(findings, finding(e.target, fmt.Sprintf(
 					"hreflang[%s] points at %s, which is on this site but was not found in the pages audited — a broken alternate removes this page from that language's results", lang, href)))
 				continue
@@ -458,14 +461,55 @@ func (h hreflangReciprocal) CheckAll(targets []outputcheck.Target) []outputcheck
 					"hreflang[%s] points at %s, which declares no hreflang of its own — the link is one-way and therefore ignored", lang, href)))
 				continue
 			}
-			if _, ok := back[e.target.Lang]; !ok && e.target.Lang != "" {
+			if !h.pointsBackAt(back, pagePath(e.target)) {
 				findings = append(findings, finding(e.target, fmt.Sprintf(
-					"hreflang[%s] points at %s, but that page does not point back with hreflang[%s] — the pair is not recognised as translations of each other", lang, href, e.target.Lang)))
+					"hreflang[%s] points at %s, but that page does not list this one as an alternate — the pair is not recognised as translations of each other", lang, href)))
 			}
 		}
 	}
 
 	return findings
+}
+
+// pointsBackAt reports whether an alternate set links back to self.
+//
+// Reciprocity is compared by resolved path, not by language tag. The tag a
+// page advertises and the directory it is built into are different things and
+// are routinely spelled differently: a Brazilian Portuguese tree served from
+// /pt/ advertises hreflang="pt-BR". Looking for back["pt"] because the
+// directory is named pt reported two correctly reciprocal production sites as
+// one-way. What reciprocity actually means is that B lists A's URL, which is
+// what this asks.
+func (h hreflangReciprocal) pointsBackAt(back map[string]string, self string) bool {
+	for _, lang := range sortedKeys(back) {
+		if route, onSite := h.routeOf(back[lang]); onSite && route == self {
+			return true
+		}
+	}
+	return false
+}
+
+// outsideThisInput reports whether an unaudited on-site alternate is the same
+// page under a prefix this input does not contain, rather than a broken link.
+//
+// The fleet builds a multi-language site one language at a time, so a dist can
+// hold the English pages at its root while every page's hreflang set points at
+// /en/ and /pt/. Those alternates exist in production and are simply not in
+// the artifact being audited. Reporting them is how a gate ends up firing on
+// every page of every correctly translated site, and the first fix anybody
+// reaches for when a gate cries wolf is to delete the gate.
+//
+// Dropping the alternate's first path segment is what distinguishes the two
+// cases: if what remains is a page that *was* audited, the alternate is this
+// same page in a subtree the input omitted. If it is not, the alternate names
+// something that is genuinely not there and is still reported.
+func outsideThisInput(route string, byRoute map[string]outputcheck.Target) bool {
+	rest := ""
+	if i := strings.IndexByte(route, '/'); i >= 0 {
+		rest = route[i+1:]
+	}
+	_, audited := byRoute[rest]
+	return audited
 }
 
 // routeOf maps an absolute href to a corpus route, reporting whether it is on
