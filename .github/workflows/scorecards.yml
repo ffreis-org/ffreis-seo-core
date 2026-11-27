@@ -4,9 +4,12 @@ name: Scorecard supply-chain security
 # reference implementation (ffreis-go-shared) with the pin advanced from its
 # stale v1.3.2 to the current standard a06d6814 (v2.0.3).
 #
-# OpenSSF Scorecard's publishing path (`upload-sarif: true` / results badge)
-# only works on PUBLIC repositories. This repo is private today and is about to
-# be flipped public under ffreis-org -- the job is wired for that end state.
+# OpenSSF Scorecard's publishing path (the results badge and the SARIF upload)
+# only works on PUBLIC repositories with code scanning enabled. This repo is
+# private today and is about to be flipped public under ffreis-org, so the
+# job is wired for that end state with `upload-sarif: false` until then --
+# the same measured reason as every scanner in devops-security.yml, where
+# the full explanation lives. Set back to true on the public flip.
 
 on:
   branch_protection_rule:
@@ -32,4 +35,4 @@ jobs:
   scorecard:
     uses: FelipeFuhr/ffreis-workflows-general/.github/workflows/general-scorecard-publish.yml@a06d6814d8feed5092a9532297a05b52859cedff # v2.0.3
     with:
-      upload-sarif: true
+      upload-sarif: false

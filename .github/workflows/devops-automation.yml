@@ -24,7 +24,11 @@ jobs:
       id-token: write
     uses: FelipeFuhr/ffreis-workflows-general/.github/workflows/general-scorecard.yml@a06d6814d8feed5092a9532297a05b52859cedff # v2.0.3
     with:
-      upload-sarif: true
+      # false while private: code scanning is unavailable without GitHub
+      # Advanced Security. See devops-security.yml for the measured reason.
+      # (This job is additionally gated on vars.SCORECARD_ENABLED, which is
+      # unset, so it skips today regardless.)
+      upload-sarif: false
 
   stale:
     if: vars.STALE_ENABLED == 'true' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')

@@ -15,6 +15,32 @@ concurrency:
 permissions:
   contents: read
 
+# scan-fix(codeql-action:code-scanning-not-enabled): every `upload-sarif` here
+# is false.
+#
+# MEASURED, not precautionary: on this PR the gitleaks and semgrep jobs went
+# red with
+#   "Code Security must be enabled for this repository to use code scanning"
+# while the SCAN ITSELF PASSED. The scanners found nothing; only the upload
+# failed. This repo is private under ffreis-org and the fleet has no GitHub
+# Advanced Security, so there is nowhere for a SARIF file to land.
+#
+# The copier template ships
+#   upload-sarif: ${{ github.event_name != 'pull_request' || ... fork == false }}
+# which guards only against FORK PRs — it evaluates to true on an ordinary
+# branch PR and so attempts the upload anyway. That is the same defect the
+# template already fixed in dependency-review.yml, whose comment names this
+# exact remedy as "the fleet-wide `upload-sarif: false` convention for security
+# scanners": skipping is honest; a red no-op is not.
+#
+# The gates keep their teeth. Every scanner still RUNS and still fails this
+# workflow on a real finding; only the publish step is off. What is lost is the
+# Security tab view, which a private repo in this fleet does not have anyway.
+#
+# TO RE-ENABLE once the repo is public AND code scanning is on: set these back
+# to true (the fork guard above is the right expression at that point, so that
+# a fork PR still cannot write to code scanning).
+
 jobs:
   gitleaks:
     permissions:
@@ -25,7 +51,7 @@ jobs:
     with:
       working-directory: "."
       scan-history: true
-      upload-sarif: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork == false }}
+      upload-sarif: false
 
   codeql:
     if: ${{ github.event_name != 'pull_request' }}
@@ -37,6 +63,7 @@ jobs:
     with:
       languages: "go"
       source-root: "."
+      upload-sarif: false
 
   govulncheck:
     permissions:
@@ -54,7 +81,7 @@ jobs:
     uses: FelipeFuhr/ffreis-workflows-go/.github/workflows/go-semgrep-sarif.yml@7e462f7c9dc4b224f769582878f69b433d73e7ed # v1.7.0
     with:
       working-directory: "."
-      upload-sarif: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork == false }}
+      upload-sarif: false
 
   trivy-fs:
     permissions:
@@ -64,7 +91,7 @@ jobs:
     uses: FelipeFuhr/ffreis-workflows-general/.github/workflows/general-scan-trivy-fs.yml@a06d6814d8feed5092a9532297a05b52859cedff # v2.0.3
     with:
       scan-ref: "."
-      upload-sarif: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork == false }}
+      upload-sarif: false
 
   grype-fs:
     permissions:
@@ -74,7 +101,7 @@ jobs:
     uses: FelipeFuhr/ffreis-workflows-general/.github/workflows/general-scan-grype-fs.yml@a06d6814d8feed5092a9532297a05b52859cedff # v2.0.3
     with:
       path: "."
-      upload-sarif: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork == false }}
+      upload-sarif: false
 
   osv:
     permissions:
@@ -84,7 +111,7 @@ jobs:
     uses: FelipeFuhr/ffreis-workflows-general/.github/workflows/general-osv-scanner.yml@a06d6814d8feed5092a9532297a05b52859cedff # v2.0.3
     with:
       working-directory: "."
-      upload-sarif: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork == false }}
+      upload-sarif: false
 
   lint:
     permissions:
