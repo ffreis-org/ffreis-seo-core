@@ -1,0 +1,96 @@
+name: DevOps / Security
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  push:
+    branches: [main, master]
+  schedule:
+    - cron: "0 6 * * 1" # Mondays 06:00 UTC
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  gitleaks:
+    permissions:
+      contents: read
+      actions: read
+      security-events: write
+    uses: FelipeFuhr/ffreis-workflows-general/.github/workflows/general-gitleaks.yml@a06d6814d8feed5092a9532297a05b52859cedff # v2.0.3
+    with:
+      working-directory: "."
+      scan-history: true
+      upload-sarif: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork == false }}
+
+  codeql:
+    if: ${{ github.event_name != 'pull_request' }}
+    permissions:
+      actions: read
+      contents: read
+      security-events: write
+    uses: FelipeFuhr/ffreis-workflows-general/.github/workflows/general-codeql.yml@a06d6814d8feed5092a9532297a05b52859cedff # v2.0.3
+    with:
+      languages: "go"
+      source-root: "."
+
+  govulncheck:
+    permissions:
+      contents: read
+    uses: FelipeFuhr/ffreis-workflows-go/.github/workflows/go-security.yml@7e462f7c9dc4b224f769582878f69b433d73e7ed # v1.7.0
+    with:
+      go-version: "1.25.8"
+      working-directory: "."
+
+  semgrep:
+    permissions:
+      actions: read
+      contents: read
+      security-events: write
+    uses: FelipeFuhr/ffreis-workflows-go/.github/workflows/go-semgrep-sarif.yml@7e462f7c9dc4b224f769582878f69b433d73e7ed # v1.7.0
+    with:
+      working-directory: "."
+      upload-sarif: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork == false }}
+
+  trivy-fs:
+    permissions:
+      contents: read
+      actions: read
+      security-events: write
+    uses: FelipeFuhr/ffreis-workflows-general/.github/workflows/general-scan-trivy-fs.yml@a06d6814d8feed5092a9532297a05b52859cedff # v2.0.3
+    with:
+      scan-ref: "."
+      upload-sarif: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork == false }}
+
+  grype-fs:
+    permissions:
+      contents: read
+      actions: read
+      security-events: write
+    uses: FelipeFuhr/ffreis-workflows-general/.github/workflows/general-scan-grype-fs.yml@a06d6814d8feed5092a9532297a05b52859cedff # v2.0.3
+    with:
+      path: "."
+      upload-sarif: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork == false }}
+
+  osv:
+    permissions:
+      contents: read
+      actions: read
+      security-events: write
+    uses: FelipeFuhr/ffreis-workflows-general/.github/workflows/general-osv-scanner.yml@a06d6814d8feed5092a9532297a05b52859cedff # v2.0.3
+    with:
+      working-directory: "."
+      upload-sarif: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork == false }}
+
+  lint:
+    permissions:
+      contents: read
+      pull-requests: read
+    uses: FelipeFuhr/ffreis-workflows-go/.github/workflows/go-lint.yml@7e462f7c9dc4b224f769582878f69b433d73e7ed # v1.7.0
+    with:
+      go-version: "1.25.8"
+      working-directory: "."
