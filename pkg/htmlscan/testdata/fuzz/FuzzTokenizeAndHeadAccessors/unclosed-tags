@@ -1,0 +1,2 @@
+go test fuzz v1
+string("<html><body><div><p><span>text about something")

@@ -1,0 +1,2 @@
+go test fuzz v1
+string("<div\x00 id=\"a\x00b\">\x00</div><meta name=\"robots\x00\" content=\"\x00\">")

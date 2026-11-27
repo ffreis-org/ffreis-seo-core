@@ -1,0 +1,2 @@
+go test fuzz v1
+string("<input required type=text name = \"foo\" alt='a>b' data-x=1/><a title=\"a > b\" href=\"<x>\">l</a>")

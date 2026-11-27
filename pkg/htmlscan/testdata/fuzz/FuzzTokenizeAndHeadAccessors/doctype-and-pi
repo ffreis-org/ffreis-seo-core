@@ -1,0 +1,2 @@
+go test fuzz v1
+string("<?xml version=\"1.0\"?><!DOCTYPE html SYSTEM \"about:legacy-compat\"><html></html>")
