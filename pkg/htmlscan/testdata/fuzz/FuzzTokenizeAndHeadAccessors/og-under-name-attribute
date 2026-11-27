@@ -1,0 +1,2 @@
+go test fuzz v1
+string("<meta name=\"og:title\" content=\"t\"><meta name=\"og:image\" content=\"/og.png\">")

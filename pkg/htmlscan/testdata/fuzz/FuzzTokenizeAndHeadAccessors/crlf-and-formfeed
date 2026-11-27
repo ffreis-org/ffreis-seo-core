@@ -1,0 +1,2 @@
+go test fuzz v1
+string("<div>\r\n<p>\f</p>\r</div>\n<title>t\n</title>")

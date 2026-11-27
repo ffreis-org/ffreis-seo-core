@@ -1,0 +1,2 @@
+go test fuzz v1
+string("<SCRIPT TYPE=\"APPLICATION/LD+JSON\">{\"@type\":\"Thing\"}</SCRIPT>")

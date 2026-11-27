@@ -1,0 +1,2 @@
+go test fuzz v1
+string("<p title=\"\xff\xfe\x80\">\xc3</p><title>\xf0\x9f</title>")

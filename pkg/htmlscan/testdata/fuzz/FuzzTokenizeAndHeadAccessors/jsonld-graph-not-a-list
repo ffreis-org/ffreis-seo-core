@@ -1,0 +1,2 @@
+go test fuzz v1
+string("<script type=\"application/ld+json\">{\"@context\":\"https://schema.org\",\"@graph\":{\"@type\":\"Organization\"}}</script>")

@@ -1,0 +1,2 @@
+go test fuzz v1
+string("<html><head><title>one</title></head><head><title>two</title><link rel=\"canonical\" href=\"https://example.com/a\"></head><body></body></html>")

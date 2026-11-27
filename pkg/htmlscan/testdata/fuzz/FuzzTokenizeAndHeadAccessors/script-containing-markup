@@ -1,0 +1,2 @@
+go test fuzz v1
+string("<script>document.write(\"</div><p>a<b\");if(a<b){}</script><p>after</p>")

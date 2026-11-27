@@ -1,0 +1,2 @@
+go test fuzz v1
+string("<script>var x = 1; // and nothing closes it")
