@@ -1,0 +1,12 @@
+# CODEOWNERS — every PR automatically requests review from the listed owners.
+# Syntax: <path_pattern> <@owner>...
+# See: https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners
+
+# Default owner for everything.
+#
+# The copier template renders `@{{ github_org }}`, which for this repo would be
+# `@ffreis-org` -- an organization name, which GitHub does NOT accept as a
+# CODEOWNERS owner (only users and `@org/team` are valid), so the whole file
+# would be ignored. Uses the account that owns the fleet, matching the sibling
+# reference implementation (ffreis-go-shared).
+* @FelipeFuhr
