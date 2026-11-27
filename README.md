@@ -43,13 +43,14 @@ Before this module the checks were in four places and two languages:
 | Was | Where | Now |
 | --- | --- | --- |
 | Composable assertion engine | `ffreis-website-compiler/internal/outputcheck` | `pkg/outputcheck` |
-| 16 named style/structure rules | `ffreis-website-compiler/internal/conventions` | `pkg/conventions` |
+| 17 named style/structure rules | `ffreis-website-compiler/internal/conventions` | `pkg/conventions` |
 | Internal link resolution | `ffreis-website-compiler/internal/linkcheck` | `pkg/linkcheck` |
 | Sitemap generation | `ffreis-website-compiler/internal/sitemap` | `pkg/sitemap` |
 | Five Python checkers in a YAML heredoc | `ffreis-workflows-website/.github/workflows/website-quality-seo.yml` | `pkg/seorules` |
 | A sixth copy of the same Python | `…/website-quality-live.yml` | — |
 
-Everything in the first four rows moved with its tests and no behaviour change.
+Everything in the first four rows moved with its tests. It moved with no
+behaviour change, and then **drifted**, which is the next section.
 The Python was ported, and the port fixed two defects it had:
 
 - **The array form of JSON-LD crashed it.** It called `.get("@context")` on the
@@ -62,6 +63,80 @@ The Python was ported, and the port fixed two defects it had:
   graph silently skipped. Resolution is now by route, the same identity the rest
   of the engine uses, which also makes "this alternate is off-site" (fine) and
   "this alternate is broken" (not fine) distinguishable.
+
+## The lift drifted
+
+This section used to say the four lifted packages moved "with no behaviour
+change" and stop there. That was true on the day of the lift and false five
+weeks later, in ways that mattered: the compiler kept developing, nothing
+required its changes to come here first, and for two of the four packages this
+library ended up **behind its own source**.
+
+Three gaps, closed on 2026-11-27 and each ported with its upstream provenance:
+
+| Gap | Compiler PR | What being behind cost |
+| --- | --- | --- |
+| `pkg/linkcheck` had no `runtimePrefixes` parameter | [#167](https://github.com/ffreis-org/ffreis-website-compiler/pull/167), 2026-11-06 | `Validate`/`ValidateAndReport` were a parameter behind, so **all 34** of the compiler's own linkcheck tests failed to compile. A link to a path a non-static origin serves read as a broken internal link. The fleet inventory declares `runtime_prefixes` for markforge and watermarker-dev and the deployer threads `-runtime-prefixes` through, so this was live. The missing `normaliseRuntimePrefixes` was the more dangerous half: it **rejects a bare `/`**, which would otherwise exempt every path and silently turn link validation into a no-op. |
+| `pkg/conventions` was missing `resolvable-asset-refs` and `Tree.Exists` | [#165](https://github.com/ffreis-org/ffreis-website-compiler/pull/165), 2026-10-26 | **10** of the compiler's conventions tests would not compile, and the registry had 16 rules where the compiler had 17. `knowalchemy-website` enables the rule in its committed `conventions.yaml`, and an unknown rule name is a hard config error by design — so a compiler built against this library failed outright on that site with `unknown rule "resolvable-asset-refs"`. |
+| `no-html-extension-urls` carried remediation text the compiler had reverted | [#159](https://github.com/ffreis-org/ffreis-website-compiler/pull/159), 2026-10-21 | It advised deleting a committed sitemap so generation takes over. Generation has no `robots:noindex` awareness, so following that advice publishes account, cart, checkout and login URLs in a sitemap — trading a wasted redirect for an indexing leak. |
+
+The third one is the instructive one. It changed no API and broke no test,
+because **no test asserted on a remediation string** — so it survived the lift,
+`make ci`, and a four-package adoption trial, while still regressing what the
+gate tells a human to do. `pkg/conventions/remediation_test.go` now pins that
+text from both sides.
+
+### How to detect the next one
+
+Neither repo's own suite can see this drift, and both of the natural checks are
+vacuous rather than merely weak:
+
+- **This repo's suite proves nothing.** Its tests for these packages are the
+  ones that were lifted. They test the lifted behaviour and are satisfied by it.
+- **The compiler's suite after adoption proves nothing either.** Every test for
+  these packages lives *inside* the package, so deleting
+  `internal/conventions` deletes exactly the tests that could have failed. A
+  full four-package swap in the compiler measured 914 test results → 723 with
+  **zero failures** — a green result that any library at all would have
+  produced.
+
+The check that works is the inverse one, and it is committed:
+
+```bash
+hack/verify-compiler-parity.sh                        # vs the compiler's main
+hack/verify-compiler-parity.sh main --update-baseline # after porting a change
+```
+
+It does two things that catch different failures. **Part 1** takes the
+compiler's own unchanged `_test.go` files, rewrites only the import line, and
+compiles and runs them against `pkg/`: a lost parameter is a compile error, a
+missing rule is a compile error, changed behaviour is a failure. **Part 2** is
+an upstream-change ledger — `hack/compiler-parity-baseline.txt` records the
+SHA-256 of each lifted file *as it stands in the compiler* at the commit this
+library was last reconciled against, and a mismatch names the upstream commits
+to port. Part 2 exists because part 1 only catches drift somebody wrote a test
+for, which #159 was not.
+
+Hashing upstream rather than diffing the two trees is deliberate: the files are
+not byte-identical any more and never will be, because this module has one
+tokenizer in `pkg/htmlscan` where the compiler keeps a private copy inside
+`internal/conventions`. A diff-and-normalise check needs a rewrite table, and a
+table elaborate enough to quiet those shims is elaborate enough to hide real
+drift inside itself.
+
+Current state, against compiler `main` at `0739dd3`:
+
+| Package | The compiler's own tests, run against this library |
+| --- | --- |
+| `pkg/outputcheck` | 25/25 pass |
+| `pkg/conventions` | 120/120 pass (97 test functions) |
+| `pkg/linkcheck` | 34/34 pass |
+| `pkg/sitemap` | 4/4 pass — but upstream has only a fuzz target here, so this row is thin evidence; `pkg/sitemap`'s unit tests are this library's own |
+| `pkg/htmlscan` | 8/8 pass (secondary: needs an unexported→exported rename as well as the import rewrite) |
+
+The standing rule that keeps this from recurring is in `AGENTS.md`: a change to
+any of these four packages lands **here first**, and the compiler consumes it by
+pinned tag.
 
 ## Layout
 
@@ -174,6 +249,15 @@ Writing them surfaced two things about its hand-rolled YAML parser, both
 recorded in the tests and **deliberately not fixed**: a list marker alone on
 its line (`-`, valid YAML) is rejected in both spellings, with an error
 pointing at the following line; and `startNewURLItem`'s empty-`itemKV` branch
-is unreachable as a result. The lift's value is that it was behaviour-preserving,
-so the compiler's adoption can be verified as a no-op against its own suite —
-changing the parser in the same move would forfeit that. See `AGENTS.md`.
+is unreachable as a result. They stay unfixed because a divergence from the
+compiler's parser is a divergence somebody has to reconcile, and this package
+is the one of the four with the thinnest parity evidence: upstream has only a
+fuzz target for it, so `hack/verify-compiler-parity.sh` can say little about
+`pkg/sitemap` beyond "it still compiles and the fuzz seeds still pass".
+
+Note that the *reason* originally given here — "so the compiler's adoption can
+be verified as a no-op against its own suite" — does not hold, and is the
+vacuous check described under **The lift drifted**: adoption deletes
+`internal/sitemap`, and with it every test that could have noticed. The parser
+fix should go with `pkg/sitemap`'s own unit tests as the evidence, once the
+compiler is on this module. See `AGENTS.md`.
