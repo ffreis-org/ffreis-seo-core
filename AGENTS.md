@@ -1,40 +1,76 @@
 # Agent Context
 
 **This repo:** `ffreis-seo-core` — the fleet's single Go library for SEO and
-structural site checks, plus the declared criteria that turn findings into a
-scored report. Consumed by `ffreis-website-compiler` (the CI gate),
+structural site checks, plus the public policy that decides which of them fails
+a build. Consumed by `ffreis-website-compiler` (the CI gate),
 `ffreis-workflows-website` (the reusable workflow), and the SEO audit product.
 
 Read `README.md` first: it records what was lifted from where, the two defects
-the Python port fixed, and why there are two rule corpora.
+the Python port fixed, why there are two rule corpora, and the three contracts
+that cross the repo boundary.
+
+## The split
+
+The scoring half of this module — `pkg/advisor`, `metrics/` and
+`docs/SCORING-BAR.md` — was **split out at commit `3dae8ae`** into the private
+`ffreis-org/ffreis-seo-advisor`. That commit is the provenance for anything you
+need from it: the criteria registry, the weights and their reasoning, the bands,
+`FreeReport`, `Disclaimer`, the metric registry and the pre-registered scoring
+bar are all in this repo's history there, and nowhere in its tree.
+
+The reason is mechanical. `FelipeFuhr/ffreis-website-compiler` is public and
+imports this module, and a public Go module cannot import a private one and stay
+buildable. So the engine goes public — the flip follows this split — and the
+criteria, which are the product's own, do not go with it.
+
+**This repo must never regrow a score, a weight, a band, a tier split, or
+reader-facing report copy.** Not as a convenience for a consumer, not "just the
+numbers so the CLI can print something useful", not behind a flag. The engine
+reports what it measured and whether each finding blocks; everything downstream
+of that is the advisor's. A test in `cmd/seo` asserts that no remedy prose
+appears on any output path, and `seo report` and `seo criteria` are asserted to
+stay gone.
 
 ## The invariant this repo exists to hold
 
-A check and the number published from it must not drift apart. Four guards,
-all in `pkg/advisor`, and none is optional:
+A check and the verdict published from it must not drift apart. Three guards,
+and none is optional:
 
-1. `Registry.Validate` — internal soundness, including that an `Opportunity`
-   hedges and promises nothing.
-2. `Registry.ValidateAgainstChecks` — every check scores something, every
-   criterion is fed by a check that exists. **Run from a test with the live
-   check names.** Adding a check to `pkg/seorules` must fail the build until it
-   is either scored or explicitly declared unscored.
-3. `seorules.Assessed` — applicability is reported beside the checks, never
-   inferred from an empty finding list. A criterion nothing exercised leaves
-   the denominator; it does not earn full marks.
-4. Bands cover 0..1 in order.
+1. `gate.Policy.ValidateAgainstChecks` — every check is classified, every
+   classified name is a real check. **Run from a test against the names the live
+   `seorules.Suite` builds**, so adding a rule to `pkg/seorules` fails the build
+   until somebody decides whether it blocks. This is the guard that replaced
+   `advisor.ValidateAgainstChecks`; it caught a real inconsistency the first
+   time it ran, in its advisor form, during the initial build.
+2. `gate.Policy.Validate` — internal soundness: no empty policy, no empty check
+   name, no class that is neither, and nothing blocking at all. `seo checks`
+   validates before printing, so one command answers "is the shipped policy
+   sound".
+3. `seorules.Assessed`, reported through `seo.Result.Assessed` — applicability
+   is reported beside the checks, never inferred from an empty finding list. A
+   check nothing exercised is not a pass. This one is now a **cross-repo
+   contract**: the private scorer cannot derive it, so a change that drops the
+   field, stops populating it, or lets it be reconstructed from `Findings`
+   breaks a repo this one cannot see.
 
-Bump `advisor.DefaultVersion` in the same commit as any edit to a weight, a
-band, or a piece of reader-facing copy.
+At runtime an unclassified check fails the gate and is reported as drift. That
+is deliberate: a check nobody classified is more likely a defect than a matter
+of taste, and the opposite default would turn every rename into a silent hole.
 
 ## Things that must not be "simplified" away
 
-- **`FreeReport` is a separate type, not a flag on `Report`.** The paid fields
-  must be structurally absent. Do not add `Fix`, `AskPrompt` or `Examples` to
-  `FreeHeadline`.
-- **`Discretionary` criteria carry weight 0 and `Validate` enforces it.** A
-  matter of taste that moves the score is how a report earns the reaction that
-  it does not understand the business.
+- **`pkg/gate` carries the classification and nothing else.** No weight, no
+  band, no score, no prose. The classification is derivable public information
+  — "this check exists and it either blocks CI or it does not"; the rest is
+  not, which is the whole reason the repos are separate.
+- **`pkg/enrich` invokes nothing.** No exec, no HTTP client, no browser, and no
+  dependency that could acquire one. It is an interface, a `Func` adapter and a
+  sentinel error. The tools live in the product's container worker; the port
+  lives here so there is one shape instead of a private arrangement between two
+  repos that nothing checks.
+- **An enricher's error is not an empty finding list.** `pkg/seo` wraps it in
+  `enrich.ErrFailed` and returns it. A browser that would not start must not be
+  publishable as a page with nothing wrong with it.
 - **`seorules.Suite` refuses to build without a base URL.** Degrading the
   canonical check to "looks like a URL" under the same name would pass a page
   canonicalised to a staging host — the most consequential canonical defect
@@ -46,26 +82,31 @@ band, or a piece of reader-facing copy.
   prevent. It deliberately avoids `golang.org/x/net/html` — see the file
   header for why, inherited from the compiler.
 
-## The score is a declared metric
+## This repo publishes no number
 
-`metrics/metrics.json` is the registry; `pkg/advisor` is its renderer. The Go
-side is a **projection** of the JSON, not a second copy — `make validate-metrics`
-gates the file and `pkg/advisor/registry_projection_test.go` gates the link:
-change `Default().MinSample` without changing `min_sample` and the build fails.
-Both directions of the coverage list are asserted, and every mapped scenario is
-checked against `go test -list` rather than a grep.
+It therefore declares no metric, and `make ci` has no `validate-metrics` step.
+The only number that ever came out of here was `seo_score`, and it left with its
+registry: `metrics/metrics.json`, the vendored validator, the projection test
+that gated the Go-side/JSON-side link, and `docs/SCORING-BAR.md`'s five
+falsifiable conditions are the advisor's to keep honest now.
 
-`population` is `artifact-census` on all four metrics — these numbers describe
-submitted pages, not people. That value is **not yet on `main`** upstream; it is
-ffreis-platform-standards PR #115, and `metrics/SOURCE_COMMIT` records the branch
-pin. Re-vendor from `origin/main` once it merges.
-
-`docs/SCORING-BAR.md` holds the pre-registered bar for whether the scoring is any
-good — five falsifiable conditions, written before measuring, none yet evaluated.
-Record results there, failures included, rather than in a commit message.
+If something here starts publishing a number again — a count presented as a
+rate, a percentage of checks passed, anything a reader would act on — it needs a
+declared metric before it ships, not after. That is the fleet standard
+(`ffreis-platform-standards/metrics/metric-registry.schema.json`), and the reason
+it exists is in this repo's own history: before `MinSample`, an audit where
+nothing was applicable published 100 with the band "little room for improvement
+found".
 
 ## Consumer rewiring status
 
+- [ ] Flip this repo to public, after this split lands. It was moved to
+      `ffreis-org` at `a23c99a` so that it kept static analysis while private
+      (the workspace's `reference/sonar-backend-by-visibility-and-owner.md`);
+      check what the visibility change does to that wiring.
+- [ ] `ffreis-org/ffreis-seo-advisor` pins this module and consumes
+      `seo.Result` — or `seo findings --json`, which is the same contract
+      without the link.
 - [ ] `ffreis-website-compiler` imports `pkg/conventions` pinned and deletes
       `internal/{outputcheck,conventions,linkcheck,sitemap}`. Its public API is
       unchanged, so this should verify as a no-op on its test suite.
@@ -89,5 +130,5 @@ Record results there, failures included, rather than in a commit message.
 Fleet standards: hooks and CI consumed from `ffreis-platform-standards` /
 `ffreis-workflows-go` by pinned reference. `make setup` installs hooks,
 `make ci` runs the local gate. Go module path is
-`github.com/ffreis-org/ffreis-seo-core`; the repo is public because
-`ffreis-website-compiler` is public and imports it.
+`github.com/ffreis-org/ffreis-seo-core`. Every package stays above the fleet's
+75% coverage floor.
