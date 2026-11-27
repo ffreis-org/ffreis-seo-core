@@ -5,10 +5,16 @@
 // locally, could not be tested, and had drifted into a second copy in a
 // neighbouring workflow.
 //
-//	seo check  --dist dist --base-url https://example.com        # gate: exit 1 on a defect
-//	seo report --dist dist --base-url https://example.com --json # the full report
-//	seo report --zip site.zip --base-url https://example.com --free
-//	seo criteria                                                 # the declared criteria
+//	seo check    --dist dist --base-url https://example.com          # gate: exit 1 on a defect
+//	seo findings --dist dist --base-url https://example.com --json   # every finding, machine-readable
+//	seo checks                                                       # every check and its class
+//
+// There is no `seo report` and no `seo criteria`. A score, its weights, its
+// bands and the prose a reader is sold live in the private
+// ffreis-org/ffreis-seo-advisor, which has its own CLI; this binary reports
+// measurements and the public blocking/advisory classification that decides a
+// build. `seo findings --json` is the seam between the two: the scorer can read
+// this command's output instead of linking the library.
 package main
 
 import (
@@ -18,10 +24,12 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 
-	"github.com/ffreis-org/ffreis-seo-core/pkg/advisor"
+	"github.com/ffreis-org/ffreis-seo-core/pkg/gate"
 	"github.com/ffreis-org/ffreis-seo-core/pkg/loader"
+	"github.com/ffreis-org/ffreis-seo-core/pkg/outputcheck"
 	"github.com/ffreis-org/ffreis-seo-core/pkg/seo"
 )
 
@@ -47,11 +55,11 @@ func run(args []string, stdout, stderr io.Writer) int {
 	}
 	switch args[0] {
 	case "check":
-		return doAudit(args[1:], stdout, stderr, true)
-	case "report":
-		return doAudit(args[1:], stdout, stderr, false)
-	case "criteria":
-		return doCriteria(args[1:], stdout, stderr)
+		return doCheck(args[1:], stdout, stderr)
+	case "findings":
+		return doFindings(args[1:], stdout, stderr)
+	case "checks":
+		return doChecks(args[1:], stdout, stderr)
 	case "-h", "--help", "help":
 		usage(stdout)
 		return exitOK
@@ -65,9 +73,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 func usage(w io.Writer) {
 	fmt.Fprint(w, `seo — audit a built static site
 
-  seo check   --base-url URL (--dist DIR | --zip FILE) [flags]   gate; exit 1 on a defect
-  seo report  --base-url URL (--dist DIR | --zip FILE) [flags]   the full report
-  seo criteria [--json]                                          the declared criteria
+  seo check    --base-url URL (--dist DIR | --zip FILE) [flags]   gate; exit 1 on a defect
+  seo findings --base-url URL (--dist DIR | --zip FILE) [flags]   every finding, and what was assessed
+  seo checks   [--json]                                           every check and its classification
 
 Flags:
   --base-url URL   production origin; required (the canonical and hreflang
@@ -76,7 +84,10 @@ Flags:
   --zip FILE       built output as a zip archive; never extracted
   --lang LANGS     comma-separated language subtrees; default: inferred
   --json           machine-readable output
-  --free           the pre-payment surface: score, band and broad headlines only
+
+A check is blocking (a defect with no reasonable alternative reading) or
+advisory (a judgement the site's owner is entitled to make differently).
+Only a blocking finding fails the gate; "seo checks" prints the whole policy.
 
 Exit codes: 0 clean · 1 findings · 2 usage · 3 could not run
 `)
@@ -84,31 +95,41 @@ Exit codes: 0 clean · 1 findings · 2 usage · 3 could not run
 
 type auditFlags struct {
 	baseURL, dist, zipPath, langs string
-	asJSON, free                  bool
+	asJSON                        bool
 }
 
-func bindAudit(fs *flag.FlagSet, f *auditFlags) {
+// loadFlagsAndAudit parses one of the two audit commands and runs it.
+//
+// The returned code is exitOK when the result is usable; any other value is
+// final and the caller returns it unchanged.
+func loadFlagsAndAudit(name string, args []string, stderr io.Writer) (seo.Result, auditFlags, int) {
+	fs := flag.NewFlagSet(name, flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	var f auditFlags
 	fs.StringVar(&f.baseURL, "base-url", "", "production origin")
 	fs.StringVar(&f.dist, "dist", "", "built output directory")
 	fs.StringVar(&f.zipPath, "zip", "", "built output zip archive")
 	fs.StringVar(&f.langs, "lang", "", "comma-separated language subtrees")
 	fs.BoolVar(&f.asJSON, "json", false, "machine-readable output")
-	fs.BoolVar(&f.free, "free", false, "pre-payment surface only")
+	if err := fs.Parse(args); err != nil {
+		return seo.Result{}, f, exitUsage
+	}
+	if code := checkFlags(f, stderr); code != exitOK {
+		return seo.Result{}, f, code
+	}
+
+	req := seo.Request{BaseURL: f.baseURL}
+	if f.langs != "" {
+		req.Langs = strings.Split(f.langs, ",")
+	}
+	result, err := auditOne(f, req)
+	if err != nil {
+		return seo.Result{}, f, reportAuditError(err, stderr)
+	}
+	return result, f, exitOK
 }
 
-func doAudit(args []string, stdout, stderr io.Writer, gate bool) int {
-	name := "report"
-	if gate {
-		name = "check"
-	}
-	fs := flag.NewFlagSet(name, flag.ContinueOnError)
-	fs.SetOutput(stderr)
-	var f auditFlags
-	bindAudit(fs, &f)
-	if err := fs.Parse(args); err != nil {
-		return exitUsage
-	}
-
+func checkFlags(f auditFlags, stderr io.Writer) int {
 	switch {
 	case f.baseURL == "":
 		fmt.Fprintln(stderr, "seo: --base-url is required")
@@ -120,34 +141,18 @@ func doAudit(args []string, stdout, stderr io.Writer, gate bool) int {
 		fmt.Fprintln(stderr, "seo: --dist and --zip are mutually exclusive")
 		return exitUsage
 	}
-
-	req := seo.Request{BaseURL: f.baseURL}
-	if f.langs != "" {
-		req.Langs = strings.Split(f.langs, ",")
-	}
-
-	result, err := auditOne(f, req)
-	if err != nil {
-		// A corpus with no pages is the most common operator mistake —
-		// pointing at the source tree rather than the build — so it is named
-		// as that rather than reported as a bare error.
-		if errors.Is(err, loader.ErrNoPages) {
-			fmt.Fprintf(stderr, "seo: %v\n", err)
-			fmt.Fprintln(stderr, "      Point --dist at the built output (the directory holding index.html), not the source tree.")
-			return exitError
-		}
-		fmt.Fprintf(stderr, "seo: %v\n", err)
-		return exitError
-	}
-
-	if err := render(stdout, result, f, gate); err != nil {
-		fmt.Fprintf(stderr, "seo: %v\n", err)
-		return exitError
-	}
-	if gate && len(result.Report.Items) > 0 {
-		return exitFindings
-	}
 	return exitOK
+}
+
+func reportAuditError(err error, stderr io.Writer) int {
+	fmt.Fprintf(stderr, "seo: %v\n", err)
+	// A corpus with no pages is the most common operator mistake — pointing at
+	// the source tree rather than the build — so it is named as that rather
+	// than reported as a bare error.
+	if errors.Is(err, loader.ErrNoPages) {
+		fmt.Fprintln(stderr, "      Point --dist at the built output (the directory holding index.html), not the source tree.")
+	}
+	return exitError
 }
 
 func auditOne(f auditFlags, req seo.Request) (seo.Result, error) {
@@ -166,162 +171,171 @@ func auditOne(f auditFlags, req seo.Request) (seo.Result, error) {
 	return seo.AuditDir(f.dist, req)
 }
 
-func render(w io.Writer, result seo.Result, f auditFlags, gate bool) error {
+// doCheck is the gate. Its exit code is the product: a blocking finding fails
+// the build, an advisory one is printed and does not.
+func doCheck(args []string, stdout, stderr io.Writer) int {
+	result, f, code := loadFlagsAndAudit("check", args, stderr)
+	if code != exitOK {
+		return code
+	}
+	verdict := gate.Default().Verdict(result.Findings)
 	if f.asJSON {
-		enc := json.NewEncoder(w)
-		enc.SetIndent("", "  ")
-		if f.free {
-			return enc.Encode(result.Report.Free())
+		if err := encode(stdout, result); err != nil {
+			fmt.Fprintf(stderr, "seo: %v\n", err)
+			return exitError
 		}
-		return enc.Encode(result.Report)
-	}
-	if f.free {
-		writeFree(w, result.Report.Free())
-		return nil
-	}
-	writeFull(w, result, gate)
-	return nil
-}
-
-func writeFree(w io.Writer, r advisor.FreeReport) {
-	if r.Withheld {
-		fmt.Fprintln(w, "Score: withheld")
-		fmt.Fprintf(w, "%s\n\n", wrap(r.WithheldReason, 78))
 	} else {
-		fmt.Fprintf(w, "Score %d/100 — %s\n", r.Score, r.Band.Label)
-		fmt.Fprintf(w, "%s\n\n", wrap(r.Band.Summary, 78))
+		writeVerdict(stdout, result, verdict)
 	}
-	fmt.Fprintf(w, "Based on %d page(s) and %d of %d criteria (criteria %s).\n\n",
-		r.PagesAudited, r.CriteriaAssessed, r.CriteriaTotal, r.CriteriaVersion)
-	for _, h := range r.Headlines {
-		fmt.Fprintf(w, "  · %s (%d page(s))\n", h.Title, h.RoutesAffected)
-		fmt.Fprintf(w, "    %s\n\n", wrap(h.Opportunity, 74))
+	if verdict.Failed() {
+		return exitFindings
 	}
-	if r.ItemsWithheld > 0 {
-		fmt.Fprintf(w, "%d further recommendation(s), with fixes, in the full report.\n\n", r.ItemsWithheld)
-	}
-	fmt.Fprintf(w, "%s\n", wrap(r.Disclaimer, 78))
+	return exitOK
 }
 
-func writeFull(w io.Writer, result seo.Result, gate bool) {
-	r := result.Report
-	if r.Withheld {
-		fmt.Fprintf(w, "Score: withheld  (criteria %s)\n", r.CriteriaVersion)
-		fmt.Fprintf(w, "%s\n", wrap(r.WithheldReason, 78))
-	} else {
-		fmt.Fprintf(w, "Score %d/100 — %s  (%d of %d weight, %d criteria assessed, criteria %s)\n",
-			r.Score, r.Band.Label, r.EarnedWeight, r.ApplicableWeight, r.CriteriaAssessed, r.CriteriaVersion)
+// doFindings prints the whole result and never gates, so a scorer — or anyone
+// looking at a site they do not control — can read the measurements without the
+// exit code being an opinion about them.
+func doFindings(args []string, stdout, stderr io.Writer) int {
+	result, f, code := loadFlagsAndAudit("findings", args, stderr)
+	if code != exitOK {
+		return code
 	}
-	fmt.Fprintf(w, "%d page(s) audited.\n", r.PagesAudited)
-
-	// Surfaced rather than omitted: a reader who cannot see what was skipped
-	// cannot tell a narrow audit from a clean one.
-	if len(r.NotAssessed) > 0 {
-		fmt.Fprintf(w, "Not assessed (nothing on this site exercised them): %s\n", strings.Join(r.NotAssessed, ", "))
-	}
-	if len(r.Unscored) > 0 {
-		fmt.Fprintf(w, "WARNING: checks producing findings that no criterion scores: %s\n", strings.Join(r.Unscored, ", "))
-	}
-	fmt.Fprintln(w)
-
-	if len(r.Items) == 0 {
-		fmt.Fprintln(w, "No defects found in what was checked.")
-	}
-	for i, it := range r.Items {
-		writeItem(w, i+1, it)
-	}
-	if len(r.Discretionary) > 0 {
-		fmt.Fprintln(w, "\nYour call — these are judgements, not defects, and none affects the score:")
-		for i, it := range r.Discretionary {
-			writeItem(w, i+1, it)
-		}
-	}
-	if gate && len(r.Items) > 0 {
-		fmt.Fprintf(w, "\n%d defect(s) — failing.\n", len(r.Items))
-	}
-}
-
-func writeItem(w io.Writer, n int, it advisor.Item) {
-	fmt.Fprintf(w, "%d. %s  [%s, %d page(s)]\n", n, it.Title, it.CriterionID, it.RoutesAffected)
-	fmt.Fprintf(w, "   Why it matters: %s\n", wrap(it.Opportunity, 74))
-	fmt.Fprintf(w, "   Fix: %s\n", wrap(it.Fix, 74))
-	for _, ex := range it.Examples {
-		fmt.Fprintf(w, "   e.g. %s\n", wrap(ex, 74))
-	}
-	if len(it.Routes) > 0 {
-		shown := it.Routes
-		if len(shown) > 8 {
-			shown = shown[:8]
-		}
-		fmt.Fprintf(w, "   Pages: %s", strings.Join(shown, " "))
-		if it.RoutesAffected > len(shown) {
-			fmt.Fprintf(w, " (+%d more)", it.RoutesAffected-len(shown))
-		}
-		fmt.Fprintln(w)
-	}
-	fmt.Fprintln(w)
-}
-
-func doCriteria(args []string, stdout, stderr io.Writer) int {
-	fs := flag.NewFlagSet("criteria", flag.ContinueOnError)
-	fs.SetOutput(stderr)
-	asJSON := fs.Bool("json", false, "machine-readable output")
-	if err := fs.Parse(args); err != nil {
-		return exitUsage
-	}
-	reg := advisor.Default()
-	// The command validates before printing, so `seo criteria` doubles as the
-	// one-command check that the shipped registry is sound.
-	if err := reg.Validate(); err != nil {
-		fmt.Fprintf(stderr, "seo: %v\n", err)
-		return exitError
-	}
-	if *asJSON {
-		enc := json.NewEncoder(stdout)
-		enc.SetIndent("", "  ")
-		if err := enc.Encode(reg); err != nil {
+	if f.asJSON {
+		if err := encode(stdout, result); err != nil {
 			fmt.Fprintf(stderr, "seo: %v\n", err)
 			return exitError
 		}
 		return exitOK
 	}
-	fmt.Fprintf(stdout, "Criteria %s\n\n", reg.Version)
-	for _, c := range reg.Criteria {
-		fmt.Fprintf(stdout, "%-24s weight %-3d %s\n", c.ID, c.Weight, c.Kind)
-		fmt.Fprintf(stdout, "  fed by check: %s\n", c.Check)
-		fmt.Fprintf(stdout, "  %s\n\n", wrap(c.Title, 76))
+	writeCoverage(stdout, result)
+	fmt.Fprintln(stdout)
+	if len(result.Findings) == 0 {
+		fmt.Fprintln(stdout, "No findings in what was checked.")
+		return exitOK
 	}
-	fmt.Fprintln(stdout, "Bands:")
-	for _, b := range reg.Bands {
-		fmt.Fprintf(stdout, "  >= %.2f  %s\n", b.MinRatio, b.Label)
+	policy := gate.Default()
+	for _, finding := range result.Findings {
+		class, ok := policy.ClassOf(finding.Check)
+		label := class.String()
+		if !ok {
+			label = "unclassified"
+		}
+		fmt.Fprintf(stdout, "  %-12s %s\n", label, finding)
 	}
 	return exitOK
 }
 
-// wrap breaks text at width, indenting continuation lines to line up under the
-// first. It exists because these strings are written as prose for a reader,
-// and prose printed as one 400-column line is not read.
-func wrap(s string, width int) string {
-	words := strings.Fields(s)
-	if len(words) == 0 {
-		return ""
-	}
-	var b strings.Builder
-	lineLen := 0
-	for i, word := range words {
-		switch {
-		case i == 0:
-			b.WriteString(word)
-			lineLen = len(word)
-		case lineLen+1+len(word) > width:
-			b.WriteString("\n     ")
-			b.WriteString(word)
-			lineLen = len(word)
-		default:
-			b.WriteByte(' ')
-			b.WriteString(word)
-			lineLen += 1 + len(word)
+func encode(w io.Writer, v any) error {
+	enc := json.NewEncoder(w)
+	enc.SetIndent("", "  ")
+	return enc.Encode(v)
+}
+
+// writeCoverage prints what was audited and, crucially, what was not.
+//
+// A reader who cannot see which checks had nothing to judge cannot tell a
+// narrow audit from a clean one, and the two are not the same claim. The
+// unassessed list is derived from the policy rather than from the findings, for
+// the same reason the library reports applicability instead of inferring it.
+func writeCoverage(w io.Writer, result seo.Result) {
+	fmt.Fprintf(w, "%d page(s) audited.\n", result.PagesAudited)
+	known := gate.Default().Names()
+	fmt.Fprintf(w, "Assessed %d of %d checks: %s\n",
+		len(result.Assessed), len(known), join(result.Assessed))
+	var skipped []string
+	for _, name := range known {
+		if !slices.Contains(result.Assessed, name) {
+			skipped = append(skipped, name)
 		}
 	}
-	return b.String()
+	if len(skipped) > 0 {
+		fmt.Fprintf(w, "Not assessed (nothing on this site exercised them): %s\n", join(skipped))
+	}
+}
+
+func writeVerdict(w io.Writer, result seo.Result, verdict gate.Verdict) {
+	writeCoverage(w, result)
+	fmt.Fprintln(w)
+
+	writeGroup(w, "Blocking — these fail the build", verdict.Blocking)
+	writeGroup(w, "Advisory — reported, and never fails the build", verdict.Advisory)
+	if len(verdict.Unclassified) > 0 {
+		fmt.Fprintf(w, "WARNING: findings from checks this binary's policy does not classify: %s\n",
+			join(verdict.UnclassifiedChecks()))
+		fmt.Fprintln(w, "         They fail the build, because an unknown check is more likely a defect than a matter of taste.")
+		writeGroup(w, "Unclassified", verdict.Unclassified)
+	}
+
+	if !verdict.Failed() {
+		fmt.Fprintln(w, "No defects found in what was checked.")
+		return
+	}
+	fmt.Fprintf(w, "%d defect(s) — failing.\n", len(verdict.Blocking)+len(verdict.Unclassified))
+}
+
+func writeGroup(w io.Writer, title string, findings []outputcheck.Finding) {
+	if len(findings) == 0 {
+		return
+	}
+	fmt.Fprintf(w, "%s (%d):\n", title, len(findings))
+	for _, finding := range findings {
+		fmt.Fprintf(w, "  %s\n", finding)
+	}
+	fmt.Fprintln(w)
+}
+
+// checkLine is one row of `seo checks`.
+//
+// The policy is a map of named integers, which would serialize as numbers whose
+// meaning lives only in this module's source. A list of explicit rows is also
+// ordered, so two runs diff cleanly.
+type checkLine struct {
+	Check string
+	Class string
+}
+
+func doChecks(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("checks", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	asJSON := fs.Bool("json", false, "machine-readable output")
+	if err := fs.Parse(args); err != nil {
+		return exitUsage
+	}
+	policy := gate.Default()
+	// The command validates before printing, so `seo checks` doubles as the
+	// one-command check that the shipped policy is sound.
+	if err := policy.Validate(); err != nil {
+		fmt.Fprintf(stderr, "seo: %v\n", err)
+		return exitError
+	}
+	rows := make([]checkLine, 0, len(policy.Classes))
+	for _, name := range policy.Names() {
+		class, _ := policy.ClassOf(name)
+		rows = append(rows, checkLine{Check: name, Class: class.String()})
+	}
+	if *asJSON {
+		if err := encode(stdout, rows); err != nil {
+			fmt.Fprintf(stderr, "seo: %v\n", err)
+			return exitError
+		}
+		return exitOK
+	}
+	for _, row := range rows {
+		fmt.Fprintf(stdout, "%-28s %s\n", row.Check, row.Class)
+	}
+	fmt.Fprint(stdout, `
+Blocking is a defect with no reasonable alternative reading. Advisory is a
+judgement the site's owner is entitled to make differently: it is reported and
+never fails the build. Scoring — weights, bands and what any of this is worth
+— is not this binary's concern.
+`)
+	return exitOK
+}
+
+func join(names []string) string {
+	if len(names) == 0 {
+		return "(none)"
+	}
+	return strings.Join(names, ", ")
 }

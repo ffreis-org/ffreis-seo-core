@@ -1,6 +1,7 @@
 package main
 
 import (
+	"archive/zip"
 	"bytes"
 	"encoding/json"
 	"os"
@@ -19,6 +20,13 @@ func goodPage() string {
 		`<meta property="og:image" content="https://example.com/og.png">` +
 		`<link rel="canonical" href="https://example.com/">` +
 		`</head><body><main>hi</main></body></html>`
+}
+
+// noPreviewPage's only fault is discretionary: it is the page that separates
+// the gate from a finding count.
+func noPreviewPage() string {
+	return strings.Replace(goodPage(),
+		`<meta property="og:image" content="https://example.com/og.png">`, "", 1)
 }
 
 func barePage() string {
@@ -40,6 +48,28 @@ func siteDir(t *testing.T, pages map[string]string) string {
 	return root
 }
 
+func writeZip(t *testing.T, path string, pages map[string]string) {
+	t.Helper()
+	file, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = file.Close() }()
+	zw := zip.NewWriter(file)
+	for name, body := range pages {
+		w, err := zw.Create(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.Write([]byte(body)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // invoke runs the CLI with captured output, which is the whole reason run()
 // takes writers rather than reaching for os.Stdout.
 func invoke(args ...string) (code int, stdout, stderr string) {
@@ -53,6 +83,7 @@ func invoke(args ...string) (code int, stdout, stderr string) {
 // checkout as an SEO regression.
 func TestExitCodes(t *testing.T) {
 	clean := siteDir(t, map[string]string{"index.html": goodPage()})
+	advisoryOnly := siteDir(t, map[string]string{"index.html": noPreviewPage()})
 	broken := siteDir(t, map[string]string{"index.html": barePage()})
 	noPages := siteDir(t, map[string]string{"src/main.go": "package main"})
 
@@ -63,18 +94,20 @@ func TestExitCodes(t *testing.T) {
 	}{
 		{"clean site gates clean", []string{"check", "--dist", clean, "--base-url", "https://example.com"}, exitOK},
 		{"defect fails the gate", []string{"check", "--dist", broken, "--base-url", "https://example.com"}, exitFindings},
-		{"report never gates", []string{"report", "--dist", broken, "--base-url", "https://example.com"}, exitOK},
+		{"advisory alone does not fail the gate", []string{"check", "--dist", advisoryOnly, "--base-url", "https://example.com"}, exitOK},
+		{"findings never gates", []string{"findings", "--dist", broken, "--base-url", "https://example.com"}, exitOK},
 		{"no arguments", nil, exitUsage},
 		{"unknown command", []string{"frobnicate"}, exitUsage},
 		{"missing base-url", []string{"check", "--dist", clean}, exitUsage},
 		{"missing source", []string{"check", "--base-url", "https://example.com"}, exitUsage},
 		{"both sources", []string{"check", "--dist", clean, "--zip", "x.zip", "--base-url", "https://example.com"}, exitUsage},
 		{"unknown flag", []string{"check", "--nope"}, exitUsage},
-		{"no pages found", []string{"report", "--dist", noPages, "--base-url", "https://example.com"}, exitError},
-		{"missing directory", []string{"report", "--dist", "/nonexistent", "--base-url", "https://example.com"}, exitError},
-		{"missing zip", []string{"report", "--zip", "/nonexistent.zip", "--base-url", "https://example.com"}, exitError},
+		{"unknown flag on checks", []string{"checks", "--nope"}, exitUsage},
+		{"no pages found", []string{"findings", "--dist", noPages, "--base-url", "https://example.com"}, exitError},
+		{"missing directory", []string{"findings", "--dist", "/nonexistent", "--base-url", "https://example.com"}, exitError},
+		{"missing zip", []string{"findings", "--zip", "/nonexistent.zip", "--base-url", "https://example.com"}, exitError},
 		{"help", []string{"--help"}, exitOK},
-		{"criteria", []string{"criteria"}, exitOK},
+		{"checks", []string{"checks"}, exitOK},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -85,11 +118,25 @@ func TestExitCodes(t *testing.T) {
 	}
 }
 
+// The scored surface moved to the private advisor and its CLI. If these ever
+// resolve again, something has been copied back into a public repo.
+func TestTheScoredCommandsAreGone(t *testing.T) {
+	for _, name := range []string{"report", "criteria"} {
+		code, _, stderr := invoke(name, "--base-url", "https://example.com")
+		if code != exitUsage {
+			t.Errorf("`seo %s` exited %d, want %d", name, code, exitUsage)
+		}
+		if !strings.Contains(stderr, "unknown command") {
+			t.Errorf("`seo %s` stderr = %q", name, stderr)
+		}
+	}
+}
+
 // Pointing --dist at the source tree is the most common operator mistake, so
 // the error has to say what to do rather than just report zero pages.
 func TestNoPagesErrorExplainsItself(t *testing.T) {
 	root := siteDir(t, map[string]string{"src/main.go": "package main"})
-	_, _, stderr := invoke("report", "--dist", root, "--base-url", "https://example.com")
+	_, _, stderr := invoke("findings", "--dist", root, "--base-url", "https://example.com")
 	for _, want := range []string{"no HTML pages", "built output"} {
 		if !strings.Contains(stderr, want) {
 			t.Errorf("stderr is missing %q:\n%s", want, stderr)
@@ -106,128 +153,156 @@ func TestGateNamesTheDefectCount(t *testing.T) {
 	if !strings.Contains(stdout, "failing") {
 		t.Errorf("gate output does not say it failed:\n%s", stdout)
 	}
+	if !strings.Contains(stdout, "Blocking") {
+		t.Errorf("gate output does not say which findings blocked:\n%s", stdout)
+	}
+}
+
+// A discretionary finding must be printed and must not be counted as a defect,
+// or the two classes are a distinction the operator never sees.
+func TestAdvisoryFindingsArePrintedWithoutFailing(t *testing.T) {
+	root := siteDir(t, map[string]string{"index.html": noPreviewPage()})
+	code, stdout, _ := invoke("check", "--dist", root, "--base-url", "https://example.com")
+	if code != exitOK {
+		t.Fatalf("exit = %d, want %d:\n%s", code, exitOK, stdout)
+	}
+	if !strings.Contains(stdout, "Advisory") || !strings.Contains(stdout, "social_preview_asset") {
+		t.Errorf("the advisory finding was not reported:\n%s", stdout)
+	}
+	if !strings.Contains(stdout, "No defects found in what was checked") {
+		t.Errorf("a gate-clean site should say so:\n%s", stdout)
+	}
 }
 
 func TestCleanSiteSaysSoExplicitly(t *testing.T) {
 	root := siteDir(t, map[string]string{"index.html": goodPage()})
-	_, stdout, _ := invoke("report", "--dist", root, "--base-url", "https://example.com")
+	_, stdout, _ := invoke("check", "--dist", root, "--base-url", "https://example.com")
 	if !strings.Contains(stdout, "No defects found in what was checked") {
-		t.Errorf("a clean site should say what was checked, not just print a score:\n%s", stdout)
+		t.Errorf("a clean site should say what was checked, not just exit 0:\n%s", stdout)
 	}
 	// "nothing was checked" and "everything checked passed" must not look the
-	// same, so the skipped criteria are named.
+	// same, so the skipped checks are named.
 	if !strings.Contains(stdout, "Not assessed") {
-		t.Errorf("skipped criteria were not surfaced:\n%s", stdout)
+		t.Errorf("skipped checks were not surfaced:\n%s", stdout)
+	}
+	for _, want := range []string{"hreflang_reciprocal", "jsonld_valid"} {
+		if !strings.Contains(stdout, want) {
+			t.Errorf("output does not name %q as unassessed:\n%s", want, stdout)
+		}
 	}
 }
 
-func TestJSONOutputIsParseable(t *testing.T) {
+// The JSON is the cross-repo seam: the private scorer reads it instead of
+// linking this library, so all three fields have to be there and Assessed has
+// to be populated rather than left for the reader to infer.
+func TestFindingsJSONIsTheCrossRepoContract(t *testing.T) {
 	root := siteDir(t, map[string]string{"index.html": barePage()})
-	_, stdout, _ := invoke("report", "--dist", root, "--base-url", "https://example.com", "--json")
-
-	var report struct {
-		CriteriaVersion string `json:"CriteriaVersion"`
-		Score           int    `json:"Score"`
-		Items           []struct {
-			CriterionID string `json:"CriterionID"`
-			Fix         string `json:"Fix"`
-			AskPrompt   string `json:"AskPrompt"`
-		} `json:"Items"`
+	code, stdout, _ := invoke("findings", "--dist", root, "--base-url", "https://example.com", "--json")
+	if code != exitOK {
+		t.Fatalf("exit = %d", code)
 	}
-	if err := json.Unmarshal([]byte(stdout), &report); err != nil {
+	var result struct {
+		Findings []struct {
+			Check   string `json:"Check"`
+			Route   string `json:"Route"`
+			Message string `json:"Message"`
+		} `json:"Findings"`
+		Assessed     []string `json:"Assessed"`
+		PagesAudited int      `json:"PagesAudited"`
+	}
+	if err := json.Unmarshal([]byte(stdout), &result); err != nil {
 		t.Fatalf("output is not valid JSON: %v\n%s", err, stdout)
 	}
-	if report.CriteriaVersion == "" {
-		t.Error("report does not cite its criteria version")
+	if result.PagesAudited != 1 {
+		t.Errorf("PagesAudited = %d, want 1", result.PagesAudited)
 	}
-	if len(report.Items) == 0 {
-		t.Fatal("no items for a bare page")
+	if len(result.Findings) == 0 {
+		t.Fatal("no findings for a bare page")
 	}
-	for _, it := range report.Items {
-		if it.Fix == "" || it.AskPrompt == "" {
-			t.Errorf("item %q is missing paid-tier content in the full report", it.CriterionID)
+	for _, f := range result.Findings {
+		if f.Check == "" || f.Message == "" {
+			t.Errorf("finding serialized without the fields a scorer needs: %+v", f)
 		}
 	}
-}
-
-// The free surface must not carry a remedy through any output path — that is
-// the thing being sold.
-func TestFreeJSONCarriesNoRemedy(t *testing.T) {
-	root := siteDir(t, map[string]string{"index.html": barePage()})
-	_, stdout, _ := invoke("report", "--dist", root, "--base-url", "https://example.com", "--json", "--free")
-
+	if len(result.Assessed) == 0 {
+		t.Error("Assessed is empty — a scorer would have to infer applicability, which is the one thing it cannot do")
+	}
+	// A score is the private repo's business and must not appear here under
+	// any name.
 	var raw map[string]any
 	if err := json.Unmarshal([]byte(stdout), &raw); err != nil {
+		t.Fatal(err)
+	}
+	for _, forbidden := range []string{"Report", "Score", "Band", "Items", "Criteria", "CriteriaVersion", "Disclaimer"} {
+		if _, present := raw[forbidden]; present {
+			t.Errorf("the engine's output carries %q, which belongs to the advisor", forbidden)
+		}
+	}
+}
+
+func TestFindingsTextListsEachFindingWithItsClass(t *testing.T) {
+	root := siteDir(t, map[string]string{"index.html": barePage()})
+	code, stdout, _ := invoke("findings", "--dist", root, "--base-url", "https://example.com")
+	if code != exitOK {
+		t.Fatalf("exit = %d", code)
+	}
+	for _, want := range []string{"blocking", "advisory", "meta_complete", "page(s) audited"} {
+		if !strings.Contains(stdout, want) {
+			t.Errorf("findings output is missing %q:\n%s", want, stdout)
+		}
+	}
+}
+
+func TestFindingsOnACleanSiteSaysThereAreNone(t *testing.T) {
+	root := siteDir(t, map[string]string{"index.html": goodPage()})
+	_, stdout, _ := invoke("findings", "--dist", root, "--base-url", "https://example.com")
+	if !strings.Contains(stdout, "No findings in what was checked") {
+		t.Errorf("output does not distinguish a clean site:\n%s", stdout)
+	}
+}
+
+// `seo checks` is the public analogue of the old `seo criteria`, and like it,
+// printing validates the shipped policy.
+func TestChecksPrintsAndValidates(t *testing.T) {
+	code, stdout, _ := invoke("checks")
+	if code != exitOK {
+		t.Fatalf("exit = %d", code)
+	}
+	for _, want := range []string{
+		"meta_complete", "canonical_belongs_to_site", "jsonld_valid",
+		"hreflang_reciprocal", "social_preview_asset", "blocking", "advisory",
+	} {
+		if !strings.Contains(stdout, want) {
+			t.Errorf("checks output is missing %q:\n%s", want, stdout)
+		}
+	}
+}
+
+func TestChecksJSON(t *testing.T) {
+	code, stdout, _ := invoke("checks", "--json")
+	if code != exitOK {
+		t.Fatalf("exit = %d", code)
+	}
+	var rows []checkLine
+	if err := json.Unmarshal([]byte(stdout), &rows); err != nil {
 		t.Fatalf("not valid JSON: %v\n%s", err, stdout)
 	}
-	for _, forbidden := range []string{"Items", "Discretionary", "Fix", "AskPrompt", "Examples", "NotAssessed"} {
-		if _, present := raw[forbidden]; present {
-			t.Errorf("the free report exposes %q", forbidden)
+	if len(rows) != 5 {
+		t.Fatalf("got %d rows, want 5: %+v", len(rows), rows)
+	}
+	var blocking, advisory int
+	for _, row := range rows {
+		switch row.Class {
+		case "blocking":
+			blocking++
+		case "advisory":
+			advisory++
+		default:
+			t.Errorf("check %q has class %q, which is neither", row.Check, row.Class)
 		}
 	}
-	for _, required := range []string{"Score", "Band", "Disclaimer", "Headlines", "ItemsWithheld"} {
-		if _, present := raw[required]; !present {
-			t.Errorf("the free report is missing %q", required)
-		}
-	}
-	// Belt and braces: no Fix prose anywhere in the serialized bytes.
-	for _, leak := range []string{"Emit <link", "Give every page", "Add a 1200x630"} {
-		if strings.Contains(stdout, leak) {
-			t.Errorf("a remedy leaked into the free JSON: %q", leak)
-		}
-	}
-}
-
-func TestFreeTextIncludesTheDisclaimer(t *testing.T) {
-	root := siteDir(t, map[string]string{"index.html": barePage()})
-	_, stdout, _ := invoke("report", "--dist", root, "--base-url", "https://example.com", "--free")
-	// Whitespace is normalised because the output is line-wrapped for a
-	// terminal, so a phrase the reader sees as one sentence can legitimately
-	// straddle a newline.
-	flat := strings.Join(strings.Fields(stdout), " ")
-	for _, want := range []string{"does not measure your search rankings", "No outcome is promised"} {
-		if !strings.Contains(flat, want) {
-			t.Errorf("free output is missing %q:\n%s", want, stdout)
-		}
-	}
-}
-
-// `seo criteria` doubles as the one-command check that the shipped registry is
-// sound, so it must actually validate rather than just print.
-func TestCriteriaPrintsAndValidates(t *testing.T) {
-	code, stdout, _ := invoke("criteria")
-	if code != exitOK {
-		t.Fatalf("exit = %d", code)
-	}
-	for _, want := range []string{"canonical-self", "weight", "discretionary", "Bands:"} {
-		if !strings.Contains(stdout, want) {
-			t.Errorf("criteria output is missing %q:\n%s", want, stdout)
-		}
-	}
-}
-
-func TestCriteriaJSON(t *testing.T) {
-	code, stdout, _ := invoke("criteria", "--json")
-	if code != exitOK {
-		t.Fatalf("exit = %d", code)
-	}
-	var reg struct {
-		Version  string `json:"Version"`
-		Criteria []struct {
-			ID    string `json:"ID"`
-			Check string `json:"Check"`
-		} `json:"Criteria"`
-	}
-	if err := json.Unmarshal([]byte(stdout), &reg); err != nil {
-		t.Fatalf("not valid JSON: %v", err)
-	}
-	if reg.Version == "" || len(reg.Criteria) == 0 {
-		t.Errorf("registry JSON is empty: %+v", reg)
-	}
-	for _, c := range reg.Criteria {
-		if c.Check == "" {
-			t.Errorf("criterion %q serialized without its check", c.ID)
-		}
+	if blocking != 4 || advisory != 1 {
+		t.Errorf("got %d blocking and %d advisory, want 4 and 1", blocking, advisory)
 	}
 }
 
@@ -236,30 +311,72 @@ func TestLangFlagIsHonoured(t *testing.T) {
 		"en/index.html": goodPage(),
 		"pt/index.html": goodPage(),
 	})
-	_, stdout, _ := invoke("report", "--dist", root, "--base-url", "https://example.com",
+	_, stdout, _ := invoke("findings", "--dist", root, "--base-url", "https://example.com",
 		"--lang", "en,pt", "--json")
-	var report struct {
+	var result struct {
 		PagesAudited int `json:"PagesAudited"`
 	}
-	if err := json.Unmarshal([]byte(stdout), &report); err != nil {
+	if err := json.Unmarshal([]byte(stdout), &result); err != nil {
 		t.Fatal(err)
 	}
-	if report.PagesAudited != 2 {
-		t.Errorf("PagesAudited = %d, want 2", report.PagesAudited)
+	if result.PagesAudited != 2 {
+		t.Errorf("PagesAudited = %d, want 2", result.PagesAudited)
 	}
 }
 
-func TestWrapKeepsEveryWord(t *testing.T) {
-	in := "one two three four five six seven eight nine ten eleven twelve thirteen"
-	got := wrap(in, 20)
-	rejoined := strings.Join(strings.Fields(got), " ")
-	if rejoined != in {
-		t.Errorf("wrap lost or reordered words:\n%q\n%q", rejoined, in)
+func TestCheckCanAlsoEmitJSONWhileStillGating(t *testing.T) {
+	root := siteDir(t, map[string]string{"index.html": barePage()})
+	code, stdout, _ := invoke("check", "--dist", root, "--base-url", "https://example.com", "--json")
+	if code != exitFindings {
+		t.Errorf("exit = %d, want %d — --json must not soften the gate", code, exitFindings)
 	}
-	if !strings.Contains(got, "\n") {
-		t.Error("wrap did not break a line longer than the width")
+	var result struct {
+		PagesAudited int `json:"PagesAudited"`
 	}
-	if wrap("", 20) != "" {
-		t.Error("wrap of empty string should be empty")
+	if err := json.Unmarshal([]byte(stdout), &result); err != nil {
+		t.Fatalf("not valid JSON: %v\n%s", err, stdout)
+	}
+}
+
+func TestZipIntakeWorksThroughTheCLI(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "site.zip")
+	writeZip(t, path, map[string]string{"index.html": goodPage()})
+	code, stdout, stderr := invoke("check", "--zip", path, "--base-url", "https://example.com")
+	if code != exitOK {
+		t.Fatalf("exit = %d:\n%s\n%s", code, stdout, stderr)
+	}
+	if !strings.Contains(stdout, "1 page(s) audited") {
+		t.Errorf("zip intake audited nothing:\n%s", stdout)
+	}
+}
+
+// The reader-facing prose is the product, and it now lives in another
+// repository. No output path of this binary may carry a remedy.
+func TestNoRemedyProseInAnyOutput(t *testing.T) {
+	root := siteDir(t, map[string]string{"index.html": barePage()})
+	runs := [][]string{
+		{"check", "--dist", root, "--base-url", "https://example.com"},
+		{"findings", "--dist", root, "--base-url", "https://example.com"},
+		{"findings", "--dist", root, "--base-url", "https://example.com", "--json"},
+		{"checks"},
+		{"checks", "--json"},
+		{"--help"},
+	}
+	// Verbatim phrases from the advisor registry as it shipped at the split:
+	// three Fix openers, every band label, the score's own format, and two
+	// sentences of the disclaimer.
+	leaks := []string{
+		"Emit <link", "Give every page", "Add a 1200x630",
+		"room for improvement", "/100",
+		"does not measure your search rankings", "No outcome is promised",
+	}
+	for _, args := range runs {
+		_, stdout, _ := invoke(args...)
+		for _, leak := range leaks {
+			if strings.Contains(stdout, leak) {
+				t.Errorf("`seo %s` printed %q — scoring copy has regrown in the engine", strings.Join(args, " "), leak)
+			}
+		}
 	}
 }
