@@ -77,11 +77,33 @@ type Options struct {
 // report of zero findings reads as a clean bill of health.
 var ErrNoPages = errors.New("no HTML pages found")
 
+// SitemapName is the sitemap's path relative to the output root. Only the
+// root sitemap is read: a sitemap index naming others is validated as the
+// index it is, and following it would mean fetching URLs, which this module
+// deliberately never does.
+const SitemapName = "sitemap.xml"
+
+// Site is everything one audit input provides: the pages, and the site-level
+// files that are not pages.
+//
+// The sitemap is carried here rather than read by the rule that validates it,
+// because the rule has nothing to read it from. A dist directory has a
+// filesystem, but a zip upload is never extracted (see [FromZip]) and the
+// engine performs no IO of its own, so the loader is the only place these
+// bytes can enter.
+type Site struct {
+	Targets []outputcheck.Target
+	// Sitemap is the raw bytes of sitemap.xml at the output root, nil when
+	// the input shipped none.
+	Sitemap []byte
+}
+
 // FromDir loads every .html file under root.
-func FromDir(root string, opts Options) ([]outputcheck.Target, error) {
+func FromDir(root string, opts Options) (Site, error) {
+	limits := opts.Limits.withDefaults()
 	abs, err := filepath.Abs(root)
 	if err != nil {
-		return nil, err
+		return Site{}, err
 	}
 	var rels []string
 	err = filepath.WalkDir(abs, func(p string, d fs.DirEntry, err error) error {
@@ -102,10 +124,10 @@ func FromDir(root string, opts Options) ([]outputcheck.Target, error) {
 		return nil
 	})
 	if err != nil {
-		return nil, err
+		return Site{}, err
 	}
 	if len(rels) == 0 {
-		return nil, fmt.Errorf("%w under %s", ErrNoPages, root)
+		return Site{}, fmt.Errorf("%w under %s", ErrNoPages, root)
 	}
 	sort.Strings(rels)
 
@@ -121,14 +143,40 @@ func FromDir(root string, opts Options) ([]outputcheck.Target, error) {
 		// the walk did not already visit.
 		body, err := os.ReadFile(filepath.Join(abs, filepath.FromSlash(rel)))
 		if err != nil {
-			return nil, err
+			return Site{}, err
 		}
 		lang, route := split(rel, langs)
 		targets = append(targets, outputcheck.Target{
 			Route: route, Lang: lang, HTML: string(body), Root: abs,
 		})
 	}
-	return targets, nil
+
+	sitemap, err := readSitemapFile(filepath.Join(abs, SitemapName), limits.MaxFileBytes)
+	if err != nil {
+		return Site{}, err
+	}
+	return Site{Targets: targets, Sitemap: sitemap}, nil
+}
+
+// readSitemapFile reads the sitemap when there is one. Absent is not an error:
+// a site that ships no sitemap is reported as unassessed, not as a defect.
+func readSitemapFile(p string, limit int64) ([]byte, error) {
+	f, err := os.Open(p)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = f.Close() }()
+	body, err := io.ReadAll(io.LimitReader(f, limit+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(body)) > limit {
+		return nil, fmt.Errorf("%s is larger than the %d-byte limit", SitemapName, limit)
+	}
+	return body, nil
 }
 
 // FromZip loads every .html entry in an archive.
@@ -138,11 +186,11 @@ func FromDir(root string, opts Options) ([]outputcheck.Target, error) {
 // intake path free of the whole class of defects that comes from unpacking an
 // untrusted archive onto a filesystem — there is no path to traverse out of,
 // because there is no extraction.
-func FromZip(r io.ReaderAt, size int64, opts Options) ([]outputcheck.Target, error) {
+func FromZip(r io.ReaderAt, size int64, opts Options) (Site, error) {
 	limits := opts.Limits.withDefaults()
 	zr, err := zip.NewReader(r, size)
 	if err != nil {
-		return nil, fmt.Errorf("not a readable zip archive: %w", err)
+		return Site{}, fmt.Errorf("not a readable zip archive: %w", err)
 	}
 
 	type entry struct {
@@ -150,6 +198,7 @@ func FromZip(r io.ReaderAt, size int64, opts Options) ([]outputcheck.Target, err
 		file *zip.File
 	}
 	var entries []entry
+	var sitemapEntry *zip.File
 	for _, f := range zr.File {
 		if f.FileInfo().IsDir() || !f.Mode().IsRegular() {
 			continue
@@ -160,18 +209,22 @@ func FromZip(r io.ReaderAt, size int64, opts Options) ([]outputcheck.Target, err
 			// skipped quietly: an archive containing one was built to escape,
 			// and continuing to audit the rest would report on a site that is
 			// not the one submitted.
-			return nil, fmt.Errorf("archive entry %q escapes the archive root", f.Name)
+			return Site{}, fmt.Errorf("archive entry %q escapes the archive root", f.Name)
+		}
+		if rel == SitemapName {
+			sitemapEntry = f
+			continue
 		}
 		if !isHTML(rel) {
 			continue
 		}
 		if len(entries) >= limits.MaxFiles {
-			return nil, fmt.Errorf("archive holds more than %d HTML pages", limits.MaxFiles)
+			return Site{}, fmt.Errorf("archive holds more than %d HTML pages", limits.MaxFiles)
 		}
 		entries = append(entries, entry{rel: rel, file: f})
 	}
 	if len(entries) == 0 {
-		return nil, fmt.Errorf("%w in the archive", ErrNoPages)
+		return Site{}, fmt.Errorf("%w in the archive", ErrNoPages)
 	}
 	sort.Slice(entries, func(i, j int) bool { return entries[i].rel < entries[j].rel })
 
@@ -207,20 +260,37 @@ func FromZip(r io.ReaderAt, size int64, opts Options) ([]outputcheck.Target, err
 		// always positive here and cannot wrap.
 		maxFileBytes := uint64(limits.MaxFileBytes) //nolint:gosec // G115: withDefaults() guarantees MaxFileBytes > 0, so this cannot wrap.
 		if declared := e.file.UncompressedSize64; declared > maxFileBytes {
-			return nil, fmt.Errorf("%s declares %d bytes, over the %d-byte page limit", e.rel, declared, limits.MaxFileBytes)
+			return Site{}, fmt.Errorf("%s declares %d bytes, over the %d-byte page limit", e.rel, declared, limits.MaxFileBytes)
 		}
 		body, err := readCapped(e.file, limits.MaxFileBytes)
 		if err != nil {
-			return nil, fmt.Errorf("%s: %w", e.rel, err)
+			return Site{}, fmt.Errorf("%s: %w", e.rel, err)
 		}
 		total += int64(len(body))
 		if total > limits.MaxTotalBytes {
-			return nil, fmt.Errorf("archive expands past the %d-byte total limit", limits.MaxTotalBytes)
+			return Site{}, fmt.Errorf("archive expands past the %d-byte total limit", limits.MaxTotalBytes)
 		}
 		lang, route := split(e.rel, langs)
 		targets = append(targets, outputcheck.Target{Route: route, Lang: lang, HTML: string(body)})
 	}
-	return targets, nil
+
+	var sitemap []byte
+	if sitemapEntry != nil {
+		// Counted against the same per-file limit as a page, and against the
+		// total, so a sitemap cannot be the one unbounded entry in an
+		// otherwise bounded archive.
+		if declared := int64(sitemapEntry.UncompressedSize64); declared > limits.MaxFileBytes {
+			return Site{}, fmt.Errorf("%s declares %d bytes, over the %d-byte limit", SitemapName, declared, limits.MaxFileBytes)
+		}
+		sitemap, err = readCapped(sitemapEntry, limits.MaxFileBytes)
+		if err != nil {
+			return Site{}, fmt.Errorf("%s: %w", SitemapName, err)
+		}
+		if total+int64(len(sitemap)) > limits.MaxTotalBytes {
+			return Site{}, fmt.Errorf("archive expands past the %d-byte total limit", limits.MaxTotalBytes)
+		}
+	}
+	return Site{Targets: targets, Sitemap: sitemap}, nil
 }
 
 // readCapped decompresses one entry, refusing at limit+1 bytes.

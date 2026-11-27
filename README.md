@@ -17,10 +17,14 @@ split and the sentences a reader is sold — are the SEO audit product's own and
 live in the private `ffreis-org/ffreis-seo-advisor`, split out of this module at
 commit `3dae8ae`.
 
-The split is not tidiness. This module's main consumer,
-`FelipeFuhr/ffreis-website-compiler`, is public, and a public Go module cannot
-import a private one and stay buildable. So the measurement goes public and the
-judgement does not.
+The split is not tidiness. The criteria are what the product sells, and a
+gate that decides whether a build fails has no business importing them — the
+weights and the bands are an estimate, while "does this check block" is not.
+
+It was originally also a visibility manoeuvre: a public compiler cannot import
+a private module, so the engine would go public and the criteria would not.
+That flip was decided against on 2026-11-27 and **this repo is private**. The
+boundary below is what the split bought regardless.
 
 Three things cross the boundary, and each is load-bearing:
 
@@ -50,7 +54,15 @@ Before this module the checks were in four places and two languages:
 | A sixth copy of the same Python | `…/website-quality-live.yml` | — |
 
 Everything in the first four rows moved with its tests and no behaviour change.
-The Python was ported, and the port fixed two defects it had:
+
+That fifth row was an overclaim until recently: only four of the five Python
+checkers had been ported, and `05-sitemap.py` had no Go counterpart at all.
+Swapping the workflow's heredocs for `seo check` in that state would have
+dropped a check that was failing builds, which is worse than never having had
+it — the gate would have gone green on sites it used to stop. It is ported now,
+as `sitemap_valid`.
+
+The Python port also fixed two defects the originals had:
 
 - **The array form of JSON-LD crashed it.** It called `.get("@context")` on the
   parsed value, which is only valid for a single object. A page declaring an
@@ -70,7 +82,7 @@ pkg/htmlscan     the tokenizer and head accessors — one parse, shared by both 
 pkg/outputcheck  the engine: Check, Selector, CorpusCheck, Registry, Suite
 pkg/conventions  the CI gate's rule corpus, with its exceptions/baseline machinery
 pkg/seorules     the audit rule set: base-URL-aware and corpus-capable
-pkg/loader       dist dir / zip archive → []Target
+pkg/loader       dist dir / zip archive → Site (pages + sitemap.xml)
 pkg/gate         the defect classification: which checks fail a build
 pkg/enrich       the port for checks that need a browser or a network
 pkg/seo          the façade: AuditDir, AuditZip, AuditTargets
@@ -103,6 +115,15 @@ carries no number, no band and no prose.
 split was taken from the advisor registry at `3dae8ae`: defect criteria block,
 the discretionary one is advisory, and anything the registry had declared
 unscored would have been advisory too.
+
+`sitemap_valid` is the one exception, and it is deliberate. The registry scored
+no sitemap criterion because the engine had no sitemap check to score — the
+fifth Python checker in `website-quality-seo.yml` was never ported — so the
+"unscored becomes advisory" rule would make it advisory. It blocks instead,
+because it is not a new check but an existing one arriving late: that workflow
+step exits 1 today. Classifying it advisory would have let the
+heredoc-to-`seo check` swap quietly turn a blocking check advisory and read as
+a clean swap.
 
 ### The guard
 

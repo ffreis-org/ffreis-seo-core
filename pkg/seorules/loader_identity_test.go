@@ -37,14 +37,14 @@ func writeSite(t *testing.T, files map[string]string) string {
 
 func loadSite(t *testing.T, files map[string]string, langs ...string) []outputcheck.Target {
 	t.Helper()
-	targets, err := loader.FromDir(writeSite(t, files), loader.Options{Langs: langs})
+	site, err := loader.FromDir(writeSite(t, files), loader.Options{Langs: langs})
 	if err != nil {
 		t.Fatalf("FromDir: %v", err)
 	}
-	if len(targets) != len(files) {
-		t.Fatalf("loaded %d targets from %d files", len(targets), len(files))
+	if len(site.Targets) != len(files) {
+		t.Fatalf("loaded %d targets from %d files", len(site.Targets), len(files))
 	}
-	return targets
+	return site.Targets
 }
 
 // bilingualPair is a correctly annotated two-language site: each page lists

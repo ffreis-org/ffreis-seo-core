@@ -92,13 +92,20 @@ func TestAssessedNamesAreAllLiveChecks(t *testing.T) {
 	for _, n := range liveCheckNames(t) {
 		live[n] = true
 	}
-	// A corpus that exercises the two optional checks as well as the
-	// unconditional ones, so Assessed returns everything it can return.
+	// A corpus that exercises every conditional check as well as the
+	// unconditional ones, so Assessed returns everything it can return. The
+	// sitemap is part of that: it is the one input that is not a page.
 	page := `<!doctype html><html lang="en"><head><title>t</title>` +
 		`<link rel="alternate" hreflang="pt" href="https://example.com/pt/">` +
 		`<script type="application/ld+json">{"@context":"https://schema.org","@type":"WebSite"}</script>` +
 		`</head><body></body></html>`
-	assessed := seorules.Assessed([]outputcheck.Target{{Route: "/", Lang: "en", HTML: page}})
+	assessed := seorules.Assessed(
+		[]outputcheck.Target{{Route: "/", Lang: "en", HTML: page}},
+		seorules.Options{
+			BaseURL: "https://example.com",
+			Sitemap: []byte(`<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">` +
+				`<url><loc>https://example.com/</loc></url></urlset>`),
+		})
 	if len(assessed) == 0 {
 		t.Fatal("Assessed reported nothing for a corpus built to exercise everything")
 	}
@@ -122,6 +129,10 @@ func TestTheShippedClassification(t *testing.T) {
 		seorules.CheckJSONLDValid:        Blocking,
 		seorules.CheckHreflangReciprocal: Blocking,
 		seorules.CheckSocialPreviewAsset: Advisory,
+		// Blocking by exception, not by the derivation rule: it is a check
+		// that already failed builds as Python, arriving late in Go. See the
+		// package doc.
+		seorules.CheckSitemapValid: Blocking,
 	}
 	p := Default()
 	if len(p.Classes) != len(want) {

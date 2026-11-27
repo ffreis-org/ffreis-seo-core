@@ -18,10 +18,17 @@ need from it: the criteria registry, the weights and their reasoning, the bands,
 `FreeReport`, `Disclaimer`, the metric registry and the pre-registered scoring
 bar are all in this repo's history there, and nowhere in its tree.
 
-The reason is mechanical. `FelipeFuhr/ffreis-website-compiler` is public and
-imports this module, and a public Go module cannot import a private one and stay
-buildable. So the engine goes public — the flip follows this split — and the
-criteria, which are the product's own, do not go with it.
+The split was originally motivated by a planned visibility flip: a public
+compiler cannot import a private module, so the engine would go public and the
+criteria would not. **That flip was decided against on 2026-11-27 — this repo
+stays private.** The split was kept anyway, because its value never depended on
+the flip: the criteria are the product, and a gate that decides builds has no
+business importing them. See `pkg/gate`.
+
+The consequence is that `ffreis-org/ffreis-website-compiler` (public, and
+transferred to that owner — not `FelipeFuhr`, as earlier revisions of this file
+said) still cannot consume this module. Resolving that is a decision about the
+*compiler's* visibility, not this repo's, and it is not taken here.
 
 **This repo must never regrow a score, a weight, a band, a tier split, or
 reader-facing report copy.** Not as a convenience for a consumer, not "just the
@@ -100,10 +107,12 @@ found".
 
 ## Consumer rewiring status
 
-- [ ] Flip this repo to public, after this split lands. It was moved to
-      `ffreis-org` at `a23c99a` so that it kept static analysis while private
-      (the workspace's `reference/sonar-backend-by-visibility-and-owner.md`);
-      check what the visibility change does to that wiring.
+- [x] ~~Flip this repo to public~~ — decided against 2026-11-27; it stays
+      private. It was moved to `ffreis-org` at `a23c99a` so that it kept static
+      analysis while private (the workspace's
+      `reference/sonar-backend-by-visibility-and-owner.md`), and staying private
+      means that wiring stands: **no SonarCloud**, which analyses nothing on a
+      private repo, and the containerized ci-local Lane B instead.
 - [ ] `ffreis-org/ffreis-seo-advisor` pins this module and consumes
       `seo.Result` — or `seo findings --json`, which is the same contract
       without the link.
@@ -111,7 +120,10 @@ found".
       `internal/{outputcheck,conventions,linkcheck,sitemap}`. Its public API is
       unchanged, so this should verify as a no-op on its test suite.
 - [ ] `ffreis-workflows-website/.github/workflows/website-quality-seo.yml`
-      replaces its five Python heredocs with `seo check`.
+      replaces its five Python heredocs with `seo check`. All five now have a
+      Go counterpart: `05-sitemap.py` was the last one missing and is ported as
+      `seorules.CheckSitemapValid`, so the swap no longer silently drops a
+      check that had been failing builds.
 - [ ] `website-quality-live.yml` drops its duplicate copy.
 - [ ] The `TODO(consolidation)` in `pkg/seorules` — re-express the overlapping
       conventions rules as adapters over the audit checks, *after* the compiler
@@ -129,7 +141,8 @@ found".
 ## Development
 
 Fleet standards: hooks and CI consumed from `ffreis-platform-standards` /
-`ffreis-workflows-go` by pinned reference. `make setup` installs hooks,
-`make ci` runs the local gate. Go module path is
+`ffreis-workflows-go` by pinned reference. `make ci` runs the local gate.
+(There is no `make setup` or `make lefthook-install` target, despite what
+earlier revisions of this file claimed; hook installation is not wired up yet.) Go module path is
 `github.com/ffreis-org/ffreis-seo-core`. Every package stays above the fleet's
 75% coverage floor.

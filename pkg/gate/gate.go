@@ -28,6 +28,27 @@
 //	jsonld_valid               defect         → Blocking
 //	hreflang_reciprocal        defect         → Blocking
 //	social_preview_asset       discretionary  → Advisory
+//	sitemap_valid              (not scored)   → Blocking, by exception
+//
+// # The one exception, and why it is one
+//
+// sitemap_valid is the exception to the rule below it. The registry at 3dae8ae
+// scored no sitemap criterion, because the engine had no sitemap check to
+// score -- the fifth Python checker in website-quality-seo.yml was never
+// ported. By the "unscored becomes advisory" rule it would be advisory.
+//
+// It blocks instead, because it is not a new check: it is an existing one
+// arriving late. That workflow step exits 1 on a malformed or off-site
+// sitemap and has been failing builds on it. Classifying it advisory would
+// mean the heredoc-to-`seo check` swap silently turned a blocking check
+// advisory, and the fleet would read that as the swap being clean. A check
+// changing severity is a decision someone should make on purpose; this one is
+// made here, in the open, rather than fallen into.
+//
+// The advisor repo has no criterion for it either, so its cross-repo guard
+// will refuse until one is declared. That is the guard working: a check that
+// blocks builds but feeds no scored dimension is exactly the drift both
+// guards exist to catch.
 //
 // The third rule in that derivation — anything the registry declared unscored
 // becomes advisory — matched nothing, because the shipped registry scored or
@@ -100,6 +121,7 @@ func Default() Policy {
 		seorules.CheckJSONLDValid:        Blocking,
 		seorules.CheckHreflangReciprocal: Blocking,
 		seorules.CheckSocialPreviewAsset: Advisory,
+		seorules.CheckSitemapValid:       Blocking,
 	}}
 }
 
