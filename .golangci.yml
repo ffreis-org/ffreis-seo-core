@@ -38,6 +38,30 @@ linters:
     godot:
       scope: declarations
       capital: false
+    gosec:
+      # scan-fix(gosec:G304): excluded repo-wide, deliberately and once.
+      #
+      # G304 ("potential file inclusion via variable") fires on every
+      # os.ReadFile/os.Open whose path is not a literal. This library's entire
+      # purpose is reading a built site from a path its caller names — the
+      # dist directory from `--dist`, a config file from `--zip`/`LoadConfig`,
+      # and the files a WalkDir of that directory enumerated. There is no
+      # version of this package that does not read caller-named paths, so the
+      # finding is systemic rather than incidental and is excluded here once,
+      # with its reasoning, rather than as five inline suppressions that
+      # drift.
+      #
+      # This is NOT a statement that paths go unvalidated. Containment is
+      # enforced where input is genuinely untrusted and is unit-tested:
+      #   - loader.safeRel rejects zip entries that escape the archive root
+      #     (zip-slip), including backslash and drive-relative forms;
+      #   - outputcheck.rootJoin refuses a configured path that resolves
+      #     outside the compiled-output root.
+      # A new read of a path from an untrusted source must still justify its
+      # containment in review; this exclusion only stops gosec reporting the
+      # library's reason for existing.
+      excludes:
+        - G304
   exclusions:
     rules:
       - path: "_test\\.go"
