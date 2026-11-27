@@ -1,0 +1,49 @@
+name: Code Quality (SonarCloud)
+
+on:
+  workflow_dispatch:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - "**/*.go"
+      - "go.mod"
+      - "go.sum"
+      - "sonar-project.properties"
+      - ".github/workflows/**"
+  push:
+    branches: [main, master]
+    paths:
+      - "**/*.go"
+      - "go.mod"
+      - "go.sum"
+      - "sonar-project.properties"
+      - ".github/workflows/**"
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  # Wired for this repo's PUBLIC end state: public (any owner) -> SonarCloud via
+  # go-sonar.yml. While the repo is still PRIVATE under ffreis-org there is no
+  # SonarCloud backend for it (private ffreis-org repos run containerized
+  # SonarQube locally, with no CI path), so this job is expected to fail until
+  # the repo is flipped public and the SonarCloud project exists.
+  # See .claude/workspace/reference/sonar-backend-by-visibility-and-owner.md
+  sonar:
+    if: ${{ !github.event.pull_request.draft && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork == false) }}
+    permissions:
+      contents: read
+    uses: FelipeFuhr/ffreis-workflows-go/.github/workflows/go-sonar.yml@7e462f7c9dc4b224f769582878f69b433d73e7ed # v1.7.0
+    with:
+      go-version: "1.25.8"
+      working-directory: "."
+    secrets:
+      # Named explicitly, not inherited: the callee is under FelipeFuhr/ and this
+      # repo is under ffreis-org, and `secrets: inherit` delivers nothing across
+      # that owner boundary. SONAR_TOKEN exists as an ffreis-org org secret with
+      # ALL-repository visibility, so the named reference resolves.
+      SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
