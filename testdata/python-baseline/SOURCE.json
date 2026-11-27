@@ -1,0 +1,52 @@
+{
+  "repo": "ffreis-org/ffreis-workflows-website",
+  "ref": "973b0e62e35e547cde5bc56ea84d6ab93cafb020",
+  "workflows": {
+    "website-quality-live.yml": {
+      "sha256": "b970a4e0ad4ea70a74588d2f99fb9f867dbaf8d771e5198176ccb05cb33dda82",
+      "scripts": {
+        "06-live-seo-structural.py": {
+          "step": "SEO structural check",
+          "body_lines": "279-377",
+          "bytes": 3878,
+          "sha256": "84ed7e7bf3abeb32a6196396835185b136506bf55c7fd553d9b3772560283fd8"
+        }
+      }
+    },
+    "website-quality-seo.yml": {
+      "sha256": "82812641d38a6f97716c0905bb77d5f45c63ae8736a52ff88f07fcdad8e18275",
+      "scripts": {
+        "01-structured-data.py": {
+          "step": "Validate structured data (JSON-LD)",
+          "body_lines": "310-334",
+          "bytes": 972,
+          "sha256": "151a70cc422f4a227101d166a9f000ef51394018e108032b21b17e183401ff6d"
+        },
+        "02-meta-completeness.py": {
+          "step": "Validate HTML meta completeness",
+          "body_lines": "343-384",
+          "bytes": 1948,
+          "sha256": "c7d634eb3db633e215de1045f7d62cf3cac1d74d98dec3b8108335bfc4edb8bb"
+        },
+        "03-hreflang-graph.py": {
+          "step": "Validate hreflang structure and reciprocal graph",
+          "body_lines": "394-475",
+          "bytes": 2773,
+          "sha256": "05b3943058bd34f283f39c1251463d8c28d95f560205bd3a3994408cd1a6e62f"
+        },
+        "04-canonical.py": {
+          "step": "Validate canonical URLs",
+          "body_lines": "485-513",
+          "bytes": 1090,
+          "sha256": "73506b584b6644c8eb2c391121d18a68a7b7674822964ed4bb61a233d0dd578f"
+        },
+        "05-sitemap.py": {
+          "step": "Validate sitemap XML",
+          "body_lines": "523-555",
+          "bytes": 1003,
+          "sha256": "3690a2a8a5ea9a952e27b578d8db4b72acdcfe98b506f19d05b8b096bd735e42"
+        }
+      }
+    }
+  }
+}
