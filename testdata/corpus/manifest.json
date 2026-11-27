@@ -1,0 +1,371 @@
+{
+  "generated_by": "tools/corpus/regen.sh",
+  "compiler": {
+    "repo": "git@github.com:FelipeFuhr/ffreis-website-compiler.git",
+    "ref": "v1.1.2",
+    "commit": "a687a3b6a14f159bf945dc69cd056856b32771bb"
+  },
+  "cases": {
+    "ffreis-flat": {
+      "base_url": "https://ffreis.com",
+      "gated_by_seo_workflow": true,
+      "data_lang": "en",
+      "layout": "flat .html pages at the dist root (no -clean-urls)",
+      "build_flags": [],
+      "shared_js_files": [
+        "ffreis-ask.js",
+        "ffreis-web-forms.js"
+      ],
+      "sources": {
+        "website": {
+          "repo": "git@github.com:FelipeFuhr/ffreis-website.git",
+          "commit": "4733bc7f77699df1cc7ab3780be73640fec82035"
+        },
+        "data": {
+          "repo": "git@github.com:FelipeFuhr/ffreis-website-data.git",
+          "commit": "7e841a0031cadd9a727838751abb3d72fc9f5da3"
+        },
+        "shared_js": {
+          "repo": "git@github.com:FelipeFuhr/ffreis-web-forms.git",
+          "commit": "30c4d49d6fc6b3ac55d18a7688d8e16353f0d976"
+        }
+      },
+      "shapes": [
+        "home page",
+        "JSON-LD as three separate single-object blocks (Person, WebSite, WebPage)",
+        "hreflang alternates in a multi-language site built one language at a time",
+        "absolute canonical carrying a language prefix the dist does not contain",
+        "sitemap.xml",
+        "robots.txt",
+        "DEFECTIVE: 404.html has no canonical, no meta description, no og:description",
+        "DEFECTIVE: post.html has none of those and no og:image either"
+      ],
+      "files": [
+        {
+          "path": "404.html",
+          "bytes": 4319
+        },
+        {
+          "path": "about.html",
+          "bytes": 4960
+        },
+        {
+          "path": "index.html",
+          "bytes": 5364
+        },
+        {
+          "path": "post.html",
+          "bytes": 3390
+        },
+        {
+          "path": "robots.txt",
+          "bytes": 63
+        },
+        {
+          "path": "sitemap.xml",
+          "bytes": 2002
+        }
+      ]
+    },
+    "ffreis-deployed-clean": {
+      "base_url": "https://ffreis.com",
+      "gated_by_seo_workflow": false,
+      "data_lang": "en+pt",
+      "layout": "two -clean-urls builds merged under the en/ and pt/ prefixes CloudFront serves them from",
+      "build_flags": [
+        "-clean-urls"
+      ],
+      "shared_js_files": [
+        "ffreis-ask.js",
+        "ffreis-web-forms.js"
+      ],
+      "sources": {
+        "website": {
+          "repo": "git@github.com:FelipeFuhr/ffreis-website.git",
+          "commit": "4733bc7f77699df1cc7ab3780be73640fec82035"
+        },
+        "data": {
+          "repo": "git@github.com:FelipeFuhr/ffreis-website-data.git",
+          "commit": "7e841a0031cadd9a727838751abb3d72fc9f5da3"
+        },
+        "shared_js": {
+          "repo": "git@github.com:FelipeFuhr/ffreis-web-forms.git",
+          "commit": "30c4d49d6fc6b3ac55d18a7688d8e16353f0d976"
+        }
+      },
+      "shapes": [
+        "clean-URL pages (<name>/index.html)",
+        "a real multi-language tree, both halves present",
+        "hreflang alternates that resolve to pages that are actually in the corpus",
+        "the shape ffreis-website-deployer ships, which is NOT the shape the SEO workflow gates"
+      ],
+      "files": [
+        {
+          "path": "en/about/index.html",
+          "bytes": 4948
+        },
+        {
+          "path": "en/index.html",
+          "bytes": 5364
+        },
+        {
+          "path": "pt/about/index.html",
+          "bytes": 5015
+        },
+        {
+          "path": "pt/index.html",
+          "bytes": 5478
+        }
+      ],
+      "note": "This is the case the second documented divergence turns on: the Python resolves these hreflang pairs and the Go does not."
+    },
+    "flemming-flat": {
+      "base_url": "https://www.flemming.com.br",
+      "gated_by_seo_workflow": true,
+      "data_lang": "pt",
+      "layout": "flat .html pages at the dist root (no -clean-urls)",
+      "build_flags": [],
+      "shared_js_files": [
+        "ffreis-ask.js"
+      ],
+      "sources": {
+        "website": {
+          "repo": "git@github.com:FelipeFuhr/flemming-website.git",
+          "commit": "912af051ceb987a637e8f26ed15d0264f1427bc1"
+        },
+        "data": {
+          "repo": "git@github.com:FelipeFuhr/flemming-data.git",
+          "commit": "add179ef4d7610be44d4eb158a077ca7038b1660"
+        },
+        "shared_js": {
+          "repo": "git@github.com:FelipeFuhr/ffreis-web-forms.git",
+          "commit": "30c4d49d6fc6b3ac55d18a7688d8e16353f0d976"
+        }
+      },
+      "shapes": [
+        "five single-object JSON-LD blocks on one page (Organization, WebSite, WebPage, BreadcrumbList, Course)",
+        "a clean page with every required meta present",
+        "sitemap.xml with 17 URLs",
+        "robots.txt"
+      ],
+      "files": [
+        {
+          "path": "404.html",
+          "bytes": 7531
+        },
+        {
+          "path": "cqe.html",
+          "bytes": 8655
+        },
+        {
+          "path": "index.html",
+          "bytes": 8147
+        },
+        {
+          "path": "robots.txt",
+          "bytes": 128
+        },
+        {
+          "path": "sitemap.xml",
+          "bytes": 3025
+        }
+      ]
+    },
+    "flemming-wrong-base": {
+      "base_url": "https://flemming.com.br",
+      "gated_by_seo_workflow": false,
+      "data_lang": "pt",
+      "layout": "the flemming-flat files, audited against the apex host instead of the www host",
+      "build_flags": [],
+      "shared_js_files": [
+        "ffreis-ask.js"
+      ],
+      "sources": {
+        "website": {
+          "repo": "git@github.com:FelipeFuhr/flemming-website.git",
+          "commit": "912af051ceb987a637e8f26ed15d0264f1427bc1"
+        },
+        "data": {
+          "repo": "git@github.com:FelipeFuhr/flemming-data.git",
+          "commit": "add179ef4d7610be44d4eb158a077ca7038b1660"
+        },
+        "shared_js": {
+          "repo": "git@github.com:FelipeFuhr/ffreis-web-forms.git",
+          "commit": "30c4d49d6fc6b3ac55d18a7688d8e16353f0d976"
+        }
+      },
+      "shapes": [
+        "every canonical points outside the base URL — the off-site canonical case, which no correctly configured site produces",
+        "every sitemap <loc> points outside the base URL",
+        "every hreflang alternate is off-site, which is a legitimate choice and must stay silent on both sides"
+      ],
+      "files": [
+        {
+          "path": "404.html",
+          "bytes": 7531
+        },
+        {
+          "path": "cqe.html",
+          "bytes": 8655
+        },
+        {
+          "path": "index.html",
+          "bytes": 8147
+        },
+        {
+          "path": "robots.txt",
+          "bytes": 128
+        },
+        {
+          "path": "sitemap.xml",
+          "bytes": 3025
+        }
+      ],
+      "note": "Same bytes as flemming-flat, different base URL. Both spellings of this host are live in the fleet — the SEO workflow passes https://www.flemming.com.br while the site's inventory entry gives its event collector as https://flemming.com.br — so a one-character base-url mistake is a realistic misconfiguration rather than an invented one. It is the only case that exercises the off-site families at all: every correctly built site in the corpus agrees with its own base URL.",
+      "copy_of": "flemming-flat"
+    },
+    "petlook-flat": {
+      "base_url": "https://petlook.app",
+      "gated_by_seo_workflow": true,
+      "data_lang": "pt",
+      "layout": "flat .html pages at the dist root (no -clean-urls)",
+      "build_flags": [],
+      "shared_js_files": [],
+      "sources": {
+        "website": {
+          "repo": "git@github.com:FelipeFuhr/petlook-website.git",
+          "commit": "1a3733b8bdbe74658e804623de7469782674c20d"
+        },
+        "data": {
+          "repo": "git@github.com:FelipeFuhr/petlook-data.git",
+          "commit": "04b9eedb3fafca40d03b18cdd1ae37e7ce981853"
+        }
+      },
+      "shapes": [
+        "a three-language site (pt/en/jp) built one language at a time",
+        "JSON-LD WebApplication / AboutPage / ContactPage types",
+        "a page carrying two WebPage blocks",
+        "NO sitemap.xml — the Python's sitemap step exits 0 on stderr, which is the shape a skip takes in that implementation"
+      ],
+      "files": [
+        {
+          "path": "404.html",
+          "bytes": 5071
+        },
+        {
+          "path": "about.html",
+          "bytes": 5244
+        },
+        {
+          "path": "contact.html",
+          "bytes": 5273
+        },
+        {
+          "path": "index.html",
+          "bytes": 5853
+        },
+        {
+          "path": "robots.txt",
+          "bytes": 64
+        }
+      ]
+    },
+    "casaboa-flat": {
+      "base_url": "https://casaboa.ffreis.com",
+      "gated_by_seo_workflow": true,
+      "data_lang": "",
+      "layout": "flat, single page, flat (non-locale) data repo",
+      "build_flags": [
+        "-allow-blanket-robots-disallow"
+      ],
+      "shared_js_files": [],
+      "sources": {
+        "website": {
+          "repo": "git@github.com:FelipeFuhr/casaboa-website.git",
+          "commit": "337b85e89965898543f7ee26acaa88d1c2953604"
+        },
+        "data": {
+          "repo": "git@github.com:FelipeFuhr/casaboa-data.git",
+          "commit": "039bc081b9360ba8f39d1b1d59fe82b34d091307"
+        }
+      },
+      "shapes": [
+        "a single-language site with no hreflang at all — the applicability case both implementations are meant to stay silent on",
+        "robots.txt with a deliberate blanket Disallow: / (dev-only site)",
+        "one single-object JSON-LD block",
+        "no sitemap.xml"
+      ],
+      "files": [
+        {
+          "path": "index.html",
+          "bytes": 2655
+        },
+        {
+          "path": "robots.txt",
+          "bytes": 164
+        }
+      ]
+    },
+    "knowalchemy-graph": {
+      "base_url": "https://knowalchemy.com",
+      "gated_by_seo_workflow": false,
+      "data_lang": "",
+      "layout": "flat, single page, site data in the website repo",
+      "build_flags": [],
+      "shared_js_files": [
+        "ffreis-ask.js"
+      ],
+      "sources": {
+        "website": {
+          "repo": "git@github.com:FelipeFuhr/knowalchemy-website.git",
+          "commit": "a4a7adf857a85720bfb65341617321af54507054"
+        },
+        "shared_js": {
+          "repo": "git@github.com:FelipeFuhr/ffreis-web-forms.git",
+          "commit": "30c4d49d6fc6b3ac55d18a7688d8e16353f0d976"
+        }
+      },
+      "shapes": [
+        "JSON-LD in @graph form (Organization + WebApplication + FAQPage) — the only real @graph in the fleet's compiled output",
+        "sitemap.xml with one URL",
+        "robots.txt"
+      ],
+      "files": [
+        {
+          "path": "index.html",
+          "bytes": 14904
+        },
+        {
+          "path": "robots.txt",
+          "bytes": 69
+        },
+        {
+          "path": "sitemap.xml",
+          "bytes": 266
+        }
+      ],
+      "note": "Not gated by website-quality-seo.yml. It is in the corpus because the @graph form is half of the first documented divergence and no gated site produces one."
+    },
+    "jsonld-array-derived": {
+      "base_url": "https://www.flemming.com.br",
+      "gated_by_seo_workflow": false,
+      "data_lang": "pt",
+      "layout": "derived from flemming-flat/index.html",
+      "build_flags": [],
+      "shared_js_files": [],
+      "sources": {},
+      "shapes": [
+        "JSON-LD in array form — every entity in one block"
+      ],
+      "files": [
+        {
+          "path": "index.html",
+          "bytes": 7976
+        }
+      ],
+      "note": "DERIVED, not compiled. No site in this fleet emits the array form; the JSON inside is the compiler's, only the nesting is ours. Without it the array half of the first documented divergence has no fixture.",
+      "derived_from": "flemming-flat/index.html",
+      "derived_by": "tools/corpus/derive_array.py"
+    }
+  }
+}

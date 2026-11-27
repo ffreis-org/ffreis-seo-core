@@ -1,0 +1,6 @@
+User-agent: *
+Allow: /
+Disallow: /agenda-editor.html
+Disallow: /agenda-editor
+
+Sitemap: https://www.flemming.com.br/sitemap.xml
