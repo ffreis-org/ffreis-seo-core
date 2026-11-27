@@ -1,0 +1,35 @@
+name: Scorecard supply-chain security
+
+# Not part of the go-library copier template; carried over from the sibling
+# reference implementation (ffreis-go-shared) with the pin advanced from its
+# stale v1.3.2 to the current standard a06d6814 (v2.0.3).
+#
+# OpenSSF Scorecard's publishing path (`upload-sarif: true` / results badge)
+# only works on PUBLIC repositories. This repo is private today and is about to
+# be flipped public under ffreis-org -- the job is wired for that end state.
+
+on:
+  branch_protection_rule:
+  schedule:
+    - cron: "46 16 26 * *"  # monthly scattered
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+  actions: read
+  security-events: write
+  id-token: write
+  issues: read
+  pull-requests: read
+  checks: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  scorecard:
+    uses: FelipeFuhr/ffreis-workflows-general/.github/workflows/general-scorecard-publish.yml@a06d6814d8feed5092a9532297a05b52859cedff # v2.0.3
+    with:
+      upload-sarif: true

@@ -1,0 +1,16 @@
+name: SBOM
+
+on:
+  push:
+    branches: [main, master, develop]
+  release:
+    types: [published]
+
+jobs:
+  sbom:
+    permissions:
+      contents: read
+    uses: FelipeFuhr/ffreis-workflows-general/.github/workflows/general-sbom.yml@a06d6814d8feed5092a9532297a05b52859cedff # v2.0.3
+    with:
+      artifact-name: "ffreis-seo-core-sbom"
+      format: "spdx-json"
