@@ -154,10 +154,6 @@ func budgetArchive(tb testing.TB, targets []outputcheck.Target) []byte {
 // auditCost runs the whole intake path once and reports what it cost.
 func auditCost(tb testing.TB, raw []byte) (elapsed time.Duration, bytesAlloced, allocs uint64) {
 	tb.Helper()
-	suite, err := Suite(Options{BaseURL: benchBaseURL})
-	if err != nil {
-		tb.Fatal(err)
-	}
 
 	var before, after runtime.MemStats
 	runtime.GC()
@@ -168,10 +164,13 @@ func auditCost(tb testing.TB, raw []byte) (elapsed time.Duration, bytesAlloced, 
 	if err != nil {
 		tb.Fatal(err)
 	}
-	// Rebuilt with the sitemap the archive carried, so the corpus checks that
-	// read it are measured rather than skipped.
+	// Built after the load, not before it, because the suite needs the
+	// sitemap the archive carried — which is also the order the product does
+	// it in, so Suite construction is now inside the measurement. It builds a
+	// handful of structs and does not move the numbers; the alternative is a
+	// budget for an intake path nobody runs.
 	opts := Options{BaseURL: benchBaseURL, Sitemap: site.Sitemap}
-	suite, err = Suite(opts)
+	suite, err := Suite(opts)
 	if err != nil {
 		tb.Fatal(err)
 	}
