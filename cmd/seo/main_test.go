@@ -4,11 +4,12 @@ import (
 	"archive/zip"
 	"bytes"
 	"encoding/json"
-	"github.com/ffreis-org/ffreis-seo-core/pkg/gate"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/ffreis-org/ffreis-seo-core/pkg/gate"
 )
 
 func goodPage() string {
