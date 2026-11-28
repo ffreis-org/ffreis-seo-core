@@ -29,10 +29,12 @@
 //	hreflang_reciprocal        defect         → Blocking
 //	social_preview_asset       discretionary  → Advisory
 //	sitemap_valid              (not scored)   → Blocking, by exception
+//	page_is_indexable          (not scored)   → Blocking, by exception
+//	canonical_points_at_this_page (not scored) → Blocking, by exception
 //
-// # The one exception, and why it is one
+// # The three exceptions, and why they are exceptions
 //
-// sitemap_valid is the exception to the rule below it. The registry at 3dae8ae
+// sitemap_valid is an exception to the rule below it. The registry at 3dae8ae
 // scored no sitemap criterion, because the engine had no sitemap check to
 // score -- the fifth Python checker in website-quality-seo.yml was never
 // ported. By the "unscored becomes advisory" rule it would be advisory.
@@ -49,6 +51,13 @@
 // will refuse until one is declared. That is the guard working: a check that
 // blocks builds but feeds no scored dimension is exactly the drift both
 // guards exist to catch.
+//
+// page_is_indexable and canonical_points_at_this_page are exceptions on the
+// same footing, and for a blunter reason: each detects a page that has removed
+// itself from the index outright. There is no reading of "advisory" that fits
+// a page which is absent from search results. They postdate 3dae8ae entirely,
+// so the registry could not have scored them; the advisor owes all three a
+// criterion.
 //
 // The third rule in that derivation — anything the registry declared unscored
 // becomes advisory — matched nothing, because the shipped registry scored or
@@ -122,6 +131,8 @@ func Default() Policy {
 		seorules.CheckHreflangReciprocal: Blocking,
 		seorules.CheckSocialPreviewAsset: Advisory,
 		seorules.CheckSitemapValid:       Blocking,
+		seorules.CheckIndexable:          Blocking,
+		seorules.CheckCanonicalSelf:      Blocking,
 	}}
 }
 

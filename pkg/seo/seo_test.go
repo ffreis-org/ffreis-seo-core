@@ -106,7 +106,9 @@ func TestAuditDirOnACleanSite(t *testing.T) {
 	// more passes than the audit established.
 	want := []string{
 		seorules.CheckCanonicalBelongs,
+		seorules.CheckCanonicalSelf,
 		seorules.CheckMetaComplete,
+		seorules.CheckIndexable,
 		seorules.CheckSocialPreviewAsset,
 	}
 	if strings.Join(got.Assessed, ",") != strings.Join(want, ",") {

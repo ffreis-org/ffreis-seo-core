@@ -85,6 +85,8 @@ const (
 	CheckHreflangReciprocal = "hreflang_reciprocal"
 	CheckSocialPreviewAsset = "social_preview_asset"
 	CheckSitemapValid       = "sitemap_valid"
+	CheckIndexable          = "page_is_indexable"
+	CheckCanonicalSelf      = "canonical_points_at_this_page"
 )
 
 // sitemapFileName mirrors loader.SitemapName. It is duplicated rather than
@@ -129,6 +131,11 @@ func Suite(opts Options) (outputcheck.Suite, error) {
 			// the classification table, and a check that appears only for
 			// some inputs would make that guard pass or fail by accident.
 			sitemapValid{base: base, xml: opts.Sitemap},
+			// Both need the whole corpus, not one page: indexable asks
+			// whether sitemap.xml contradicts the page, and canonicalSelf
+			// asks whether the URL a page claims is a different audited page.
+			indexable{origin: origin, sitemap: opts.Sitemap},
+			canonicalSelf{origin: origin},
 		},
 	}, nil
 }
@@ -448,7 +455,7 @@ func (h hreflangReciprocal) CheckAll(targets []outputcheck.Target) []outputcheck
 				continue // an off-site alternate is a legitimate choice, not a defect
 			}
 			if _, audited := byRoute[route]; !audited {
-				if outsideThisInput(route, byRoute) {
+				if outsideThisInput(route, pagePath(e.target), byRoute) {
 					continue
 				}
 				findings = append(findings, finding(e.target, fmt.Sprintf(
@@ -489,27 +496,70 @@ func (h hreflangReciprocal) pointsBackAt(back map[string]string, self string) bo
 	return false
 }
 
-// outsideThisInput reports whether an unaudited on-site alternate is the same
-// page under a prefix this input does not contain, rather than a broken link.
+// outsideThisInput reports whether a route is the same page as self, sitting
+// under a language prefix this input does not contain.
 //
 // The fleet builds a multi-language site one language at a time, so a dist can
-// hold the English pages at its root while every page's hreflang set points at
-// /en/ and /pt/. Those alternates exist in production and are simply not in
-// the artifact being audited. Reporting them is how a gate ends up firing on
-// every page of every correctly translated site, and the first fix anybody
-// reaches for when a gate cries wolf is to delete the gate.
+// hold the English pages at its root while every page's hreflang set and
+// canonical point at the deployed /en/ and /pt/ URLs. Those are correct and
+// simply absent from the artifact being audited. Reporting them is how a gate
+// ends up firing on every page of every correctly translated site, and the
+// first fix anybody reaches for when a gate cries wolf is to delete the gate.
 //
-// Dropping the alternate's first path segment is what distinguishes the two
-// cases: if what remains is a page that *was* audited, the alternate is this
-// same page in a subtree the input omitted. If it is not, the alternate names
-// something that is genuinely not there and is still reported.
-func outsideThisInput(route string, byRoute map[string]outputcheck.Target) bool {
-	rest := ""
-	if i := strings.IndexByte(route, '/'); i >= 0 {
-		rest = route[i+1:]
+// The test is that dropping one leading path segment from route yields exactly
+// self, AND that the segment dropped looks like a language tag. Both halves
+// are needed. Without the first, any route that happened to collapse onto an
+// audited page was excused. Without the second, a root page canonicalising to
+// "/about/" would be excused too, because dropping "about" also yields the
+// root — which is a real defect being read as a partial build.
+func outsideThisInput(route, self string, byRoute map[string]outputcheck.Target) bool {
+	i := strings.IndexByte(route, '/')
+	prefix, rest := route, ""
+	if i >= 0 {
+		prefix, rest = route[:i], route[i+1:]
 	}
-	_, audited := byRoute[rest]
+	if rest != self || !looksLikeLangPrefix(prefix) {
+		return false
+	}
+	_, audited := byRoute[self]
 	return audited
+}
+
+// looksLikeLangPrefix accepts the two shapes a language subtree uses in this
+// fleet: "en" and "pt-BR".
+//
+// Duplicated from loader.looksLikeLangTag rather than imported, for the same
+// reason as sitemapFileName: pkg/seorules does not depend on pkg/loader, and
+// a four-line predicate is not a reason to add that edge. If a third copy ever
+// appears, that is the signal to move it somewhere both can see.
+func looksLikeLangPrefix(s string) bool {
+	base, region, found := strings.Cut(s, "-")
+	if len(base) < 2 || len(base) > 3 || !allLowerAlphaASCII(base) {
+		return false
+	}
+	if !found {
+		return true
+	}
+	return len(region) >= 2 && len(region) <= 4 && isAlnumASCII(region)
+}
+
+func allLowerAlphaASCII(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] < 'a' || s[i] > 'z' {
+			return false
+		}
+	}
+	return len(s) > 0
+}
+
+func isAlnumASCII(s string) bool {
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z') {
+			return false
+		}
+	}
+	return len(s) > 0
 }
 
 // routeOf maps an absolute href to a corpus route, reporting whether it is on
@@ -660,7 +710,12 @@ func Assessed(targets []outputcheck.Target, opts Options) []string {
 	out := []string{
 		CheckMetaComplete,
 		CheckCanonicalBelongs,
+		CheckCanonicalSelf,
 		CheckSocialPreviewAsset,
+		// Every page either permits indexing or forbids it, so there is
+		// always something here to judge — unlike hreflang, where silence and
+		// correctness are indistinguishable.
+		CheckIndexable,
 	}
 	var hasJSONLD, hasHreflang bool
 	for _, t := range targets {

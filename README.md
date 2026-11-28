@@ -95,6 +95,43 @@ be expressed as a conventions `Rule` at all (they need a base URL or the whole
 corpus), and the gate's opt-in model is wrong for auditing a stranger's site.
 The duplication that actually cost something, two tokenizers, is gone.
 
+## What it checks
+
+| check | asks |
+| --- | --- |
+| `meta_complete` | Is the page describable in a search result — title, description, robots, og:title, og:description, og:image, with a relative og:image reported separately from an absent one? |
+| `canonical_belongs_to_site` | Is there a canonical, is it absolute, and is it under this site? |
+| `canonical_points_at_this_page` | Does the canonical name *this* page, rather than a different one? |
+| `page_is_indexable` | Does a page offered for indexing actually permit it? |
+| `jsonld_valid` | Does structured data parse and declare its vocabulary, in all three shapes (object, array, `@graph`)? |
+| `hreflang_reciprocal` | Are alternates absolute, is there an x-default, is the language set consistent, and do pairs point back at each other? |
+| `sitemap_valid` | Does sitemap.xml parse, declare its namespace, and list only absolute URLs on this site? |
+| `social_preview_asset` | Does a shared link render as a card? (discretionary — never moves a score) |
+
+The last two canonical and indexability checks exist because the first two were
+not enough, and the gap was the worst kind: a site that had removed itself from
+search entirely came back **clean**.
+
+`meta_complete` required a `<meta name="robots">` tag but never read it, so a
+page shipping `content="noindex,nofollow"` *satisfied* the requirement. And
+`canonical_belongs_to_site` only asked whether the canonical was under the base
+URL, so a page canonicalising to the homepage passed while telling search
+engines to index something else instead of itself.
+
+Neither is reported bluntly, because a blunt version of either is unusable. A
+404, a thank-you page or an internal search result is *correctly* noindexed, so
+`page_is_indexable` reports only the two unambiguous cases: the page is listed
+in `sitemap.xml` (the site is asking to index it and refusing, which cannot
+both be intended) or it is the site root. And both canonical and hreflang
+resolution first ask whether the URL is simply the same page under a language
+prefix this build does not contain — the fleet builds multi-language sites one
+language at a time, so a dist holds pages at its root whose canonicals and
+alternates correctly name the deployed `/en/` URLs. Reporting those fired on
+every page of several live sites before it was fixed. The discrimination is
+that dropping one leading segment yields exactly this page *and* the segment
+dropped looks like a language tag; without the second half, a root page
+canonicalising to `/about/` was excused as a partial build.
+
 ## Blocking vs. advisory
 
 `seo check`'s exit code used to be "the report has at least one scored item",

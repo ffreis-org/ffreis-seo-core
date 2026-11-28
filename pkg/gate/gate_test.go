@@ -133,6 +133,11 @@ func TestTheShippedClassification(t *testing.T) {
 		// that already failed builds as Python, arriving late in Go. See the
 		// package doc.
 		seorules.CheckSitemapValid: Blocking,
+		// Blocking by exception for a blunter reason: each detects a page
+		// that has removed itself from the index outright, and there is no
+		// reading of "advisory" that fits a page absent from search results.
+		seorules.CheckIndexable:     Blocking,
+		seorules.CheckCanonicalSelf: Blocking,
 	}
 	p := Default()
 	if len(p.Classes) != len(want) {
