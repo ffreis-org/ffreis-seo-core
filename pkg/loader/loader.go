@@ -237,6 +237,25 @@ func FromZip(r io.ReaderAt, size int64, opts Options) (Site, error) {
 		langs = InferLangs(rels)
 	}
 
+	// scan-fix(gosec:G115): declared sizes are compared in uint64.
+	//
+	// UncompressedSize64 is a uint64 read straight out of an
+	// attacker-controlled zip header. Converting it to int64 first wraps
+	// NEGATIVE for any declared size at or above 2^63, so
+	// `declared > MaxFileBytes` was false for exactly the most absurd headers
+	// and the early refusal was silently skipped. The byte-level guard in
+	// readCapped still held — nothing could actually over-allocate — so the
+	// consequence was a bypassable cheap pre-check, not a zip bomb. It is also
+	// not usefully testable: a header claiming 2^63 bytes cannot be backed by
+	// real content, so the archive is corrupt and FromZip refuses either way.
+	// See the note in loader_test.go.
+	//
+	// The conversion itself is safe and gosec cannot see why: withDefaults()
+	// above replaces any MaxFileBytes <= 0, so it is always positive here and
+	// cannot wrap. Declared once for both the page loop and the sitemap entry,
+	// because two copies of this reasoning is how the two drift apart.
+	maxFileBytes := uint64(limits.MaxFileBytes) //nolint:gosec // G115: withDefaults() guarantees MaxFileBytes > 0, so this cannot wrap.
+
 	var total int64
 	targets := make([]outputcheck.Target, 0, len(entries))
 	for _, e := range entries {
@@ -244,21 +263,6 @@ func FromZip(r io.ReaderAt, size int64, opts Options) (Site, error) {
 		// the limit is enforced on bytes actually read. The declared size is
 		// still checked first, because refusing before decompressing is
 		// cheaper than refusing after.
-		// scan-fix(gosec:G115): compare in uint64 — was int64(UncompressedSize64).
-		//
-		// UncompressedSize64 is a uint64 read straight out of an
-		// attacker-controlled zip header. Converting it to int64 first wraps
-		// NEGATIVE for any declared size at or above 2^63, so
-		// `declared > MaxFileBytes` was false for exactly the most absurd
-		// headers and this early refusal was silently skipped. The byte-level
-		// guard in readCapped still held — nothing could actually
-		// over-allocate — so the consequence was a bypassable cheap
-		// pre-check, not a zip bomb.
-		//
-		// The reverse conversion below is safe and gosec cannot see why:
-		// withDefaults() above replaces any MaxFileBytes <= 0, so it is
-		// always positive here and cannot wrap.
-		maxFileBytes := uint64(limits.MaxFileBytes) //nolint:gosec // G115: withDefaults() guarantees MaxFileBytes > 0, so this cannot wrap.
 		if declared := e.file.UncompressedSize64; declared > maxFileBytes {
 			return Site{}, fmt.Errorf("%s declares %d bytes, over the %d-byte page limit", e.rel, declared, limits.MaxFileBytes)
 		}
@@ -279,27 +283,10 @@ func FromZip(r io.ReaderAt, size int64, opts Options) (Site, error) {
 		// Counted against the same per-file limit as a page, and against the
 		// total, so a sitemap cannot be the one unbounded entry in an
 		// otherwise bounded archive.
-		// Compared in uint64 on purpose. UncompressedSize64 comes straight
-		// out of an attacker-controlled zip header, and converting it to
-		// int64 first wraps NEGATIVE at or above 2^63 — so the comparison
-		// would be false for exactly the most absurd headers and this early
-		// refusal would be skipped. readCapped still holds the byte-level
-		// line, so the consequence is a bypassable cheap pre-check rather
-		// than an over-allocation, but there is no reason to write it the
-		// bypassable way. The page loop above has the same bug; PR #2 fixes
-		// it there with this same reasoning, which is why it is not touched
-		// here.
-		//
-		// Not covered by a test, and cannot usefully be: a header claiming
-		// 2^63 bytes cannot be backed by real content, so the archive is
-		// corrupt and FromZip refuses either way. See the note in
-		// loader_test.go.
-		//
-		// The reverse conversion is safe and gosec cannot see why:
-		// withDefaults() has already replaced any MaxFileBytes <= 0, so it is
-		// positive and cannot wrap.
-		maxSitemapBytes := uint64(limits.MaxFileBytes) //nolint:gosec // G115: withDefaults() guarantees MaxFileBytes > 0, so this cannot wrap.
-		if declared := sitemapEntry.UncompressedSize64; declared > maxSitemapBytes {
+		// Counted against the same per-file limit as a page, and against the
+		// total, so a sitemap cannot be the one unbounded entry in an
+		// otherwise bounded archive.
+		if declared := sitemapEntry.UncompressedSize64; declared > maxFileBytes {
 			return Site{}, fmt.Errorf("%s declares %d bytes, over the %d-byte limit", SitemapName, declared, limits.MaxFileBytes)
 		}
 		sitemap, err = readCapped(sitemapEntry, limits.MaxFileBytes)
