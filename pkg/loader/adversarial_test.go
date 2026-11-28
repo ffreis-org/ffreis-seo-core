@@ -174,7 +174,11 @@ func TestFromZipEnforcesTheLimitOnBytesReadNotTheHeader(t *testing.T) {
 			name: "header declares more than int64 can hold",
 			entry: zipEntry{name: "index.html", body: bomb, deflate: true,
 				declareSize: declared(1 << 63)},
-			wantErr: "decompresses past",
+			// Was "decompresses past": the signed pre-check wrapped negative
+			// at 2^63 and skipped, leaving readCapped to catch it on bytes
+			// read. The comparison is in uint64 now, so our own pre-check
+			// refuses first — which is the point of having one.
+			wantErr: "over the",
 		},
 		{
 			name: "header declares a petabyte it does not contain",
@@ -183,26 +187,26 @@ func TestFromZipEnforcesTheLimitOnBytesReadNotTheHeader(t *testing.T) {
 			wantErr: "over the",
 		},
 		{
-			// The gap the signed pre-check leaves, closed by archive/zip rather
-			// than by this package: a stored entry is read through a section
-			// bounded by its declared size, so an impossible one runs out of
-			// bytes. Worth pinning — if archive/zip ever stops checking, an
-			// impossible header would reach the engine with neither guard
-			// having looked at it.
+			// This case used to document the gap the signed pre-check left:
+			// at 2^63 the int64 conversion wrapped negative, the pre-check
+			// skipped, and only archive/zip's own bounding of a stored entry
+			// stopped it — so the refusal arrived as "unexpected EOF" from the
+			// standard library rather than from us. The comparison is in
+			// uint64 now and the gap is closed here, where it belongs.
 			name: "impossible header over a stored body",
 			entry: zipEntry{name: "index.html", body: "<html></html>",
 				declareSize: declared(1 << 63)},
-			wantErr: "unexpected EOF",
+			wantErr: "over the",
 		},
 	}
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			raw := rawArchive(t, []zipEntry{tc.entry})
-			targets, err := FromZip(bytes.NewReader(raw), int64(len(raw)),
+			site, err := FromZip(bytes.NewReader(raw), int64(len(raw)),
 				Options{Limits: Limits{MaxFileBytes: 64 << 10}})
 			if err == nil {
-				t.Fatalf("accepted %d bytes under a %d-byte limit", len(targets[0].HTML), 64<<10)
+				t.Fatalf("accepted %d bytes under a %d-byte limit", len(site.Targets[0].HTML), 64<<10)
 			}
 			if !strings.Contains(err.Error(), tc.wantErr) {
 				t.Errorf("refused with %q, want the refusal to come from %q", err, tc.wantErr)
@@ -221,12 +225,15 @@ func TestFromZipReturnsNoPartialCorpusWithAnError(t *testing.T) {
 		onePage("../escape.html"),
 		onePage("c.html"),
 	})
-	targets, err := FromZip(bytes.NewReader(raw), int64(len(raw)), Options{})
+	site, err := FromZip(bytes.NewReader(raw), int64(len(raw)), Options{})
 	if err == nil {
 		t.Fatal("the escaping entry was accepted")
 	}
-	if targets != nil {
-		t.Fatalf("refused with %v but returned %d targets", err, len(targets))
+	if site.Targets != nil {
+		t.Fatalf("refused with %v but returned %d targets", err, len(site.Targets))
+	}
+	if site.Sitemap != nil {
+		t.Fatalf("refused with %v but returned %d sitemap bytes", err, len(site.Sitemap))
 	}
 }
 
@@ -250,38 +257,38 @@ func TestFromZipAndFromDirAgreeOnTheSameCorpus(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(fromDir) != len(fromZip) {
-		t.Fatalf("FromDir loaded %d pages, FromZip %d", len(fromDir), len(fromZip))
+	dirPages, zipPages := fromDir.Targets, fromZip.Targets
+	if len(dirPages) != len(zipPages) {
+		t.Fatalf("FromDir loaded %d pages, FromZip %d", len(dirPages), len(zipPages))
 	}
-	for i := range fromDir {
-		if fromDir[i].Route != fromZip[i].Route || fromDir[i].Lang != fromZip[i].Lang ||
-			fromDir[i].HTML != fromZip[i].HTML {
+	for i := range dirPages {
+		if dirPages[i].Route != zipPages[i].Route || dirPages[i].Lang != zipPages[i].Lang ||
+			dirPages[i].HTML != zipPages[i].HTML {
 			t.Errorf("page %d differs:\n dir: %+v\n zip: %+v", i,
-				redact(fromDir[i].Route, fromDir[i].Lang), redact(fromZip[i].Route, fromZip[i].Lang))
+				redact(dirPages[i].Route, dirPages[i].Lang), redact(zipPages[i].Route, zipPages[i].Lang))
 		}
+	}
+	// The sitemap has to agree too, or a corpus check sees a different site
+	// depending on which intake path was used — which is the whole point of
+	// this test, extended to the one input that is not a page.
+	if string(fromDir.Sitemap) != string(fromZip.Sitemap) {
+		t.Errorf("sitemap differs: dir %d bytes, zip %d bytes", len(fromDir.Sitemap), len(fromZip.Sitemap))
 	}
 }
 
 func redact(route, lang string) string { return fmt.Sprintf("%s|%s", lang, route) }
 
-// ──────────────────────────────────────────────────────────── DIVERGENCES ──
+// ───────────────────────────────────────────────────── ONCE A DIVERGENCE ──
 
-// DIVERGENCE 1 — found by FuzzFromZip's traversal-symlink-entry.zip and
-// traversal-dir-entry.zip seeds. Deliberately not fixed on this branch.
+// FIXED. The escape refusal used to be narrower than documented: safeRel was
+// called after the IsDir/IsRegular filter, so an archive carrying
+// `../outside.html` as a symlink, a directory, a FIFO or a device was audited
+// happily and a report produced for the remaining pages.
 //
-// The README says "Entries naming a path outside the archive root are refused
-// rather than skipped". That is true only of *regular file* entries: the loop
-// skips directories and anything whose mode is not regular before it ever calls
-// safeRel, so an archive carrying `../outside.html` as a symlink, a directory
-// or a FIFO is audited happily and reports on the remaining pages.
-//
-// Nothing is extracted either way, so this is not an escape — it is the refusal
-// being narrower than documented. The consequence is the one the refusal exists
-// to prevent: a report is produced for an archive that was built to escape, and
-// the reader is not told.
-//
-// The fix is to call safeRel on f.Name before the IsDir/IsRegular filter.
-func TestFromZipSkipsEscapingNonRegularEntriesInsteadOfRefusingThem(t *testing.T) {
+// Nothing was extracted either way, so this was never a traversal — it was a
+// report being produced for an archive that was built to escape, without the
+// reader being told. safeRel now runs on every entry before the mode filter.
+func TestFromZipRefusesEscapingEntriesWhateverTheirMode(t *testing.T) {
 	cases := []struct {
 		name string
 		mode fs.FileMode
@@ -290,6 +297,7 @@ func TestFromZipSkipsEscapingNonRegularEntriesInsteadOfRefusingThem(t *testing.T
 		{"directory", fs.ModeDir | 0o755},
 		{"named pipe", fs.ModeNamedPipe | 0o666},
 		{"device", fs.ModeDevice | 0o666},
+		{"regular", 0o644},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -297,17 +305,35 @@ func TestFromZipSkipsEscapingNonRegularEntriesInsteadOfRefusingThem(t *testing.T
 				onePage("index.html"),
 				{name: "../outside.html", mode: tc.mode},
 			})
-			targets, err := FromZip(bytes.NewReader(raw), int64(len(raw)), Options{})
-			if err != nil {
-				t.Fatalf("the escaping %s entry is now refused: %v.\n"+
-					"That is the documented behaviour, so the divergence is fixed — "+
-					"delete this case and record it in the README's untrusted-input section.", tc.name, err)
+			site, err := FromZip(bytes.NewReader(raw), int64(len(raw)), Options{})
+			if err == nil {
+				t.Fatalf("an escaping %s entry was accepted; %d pages were audited "+
+					"for an archive built to escape", tc.name, len(site.Targets))
 			}
-			if len(targets) != 1 || targets[0].Route != "/" {
-				t.Fatalf("got %d targets, want the one legitimate page", len(targets))
+			if !strings.Contains(err.Error(), "escapes the archive root") {
+				t.Errorf("refused with %q, want the refusal to name the escape", err)
 			}
-			t.Logf("recorded: an escaping %s entry is skipped silently and the archive is audited", tc.name)
+			if site.Targets != nil || site.Sitemap != nil {
+				t.Errorf("refused but still returned %d targets and %d sitemap bytes",
+					len(site.Targets), len(site.Sitemap))
+			}
 		})
+	}
+}
+
+// A legitimate directory entry must still be ignored rather than refused, or
+// every archive built by a tool that writes explicit directory entries breaks.
+func TestFromZipStillAcceptsLegitimateDirectoryEntries(t *testing.T) {
+	raw := rawArchive(t, []zipEntry{
+		{name: "en/", mode: fs.ModeDir | 0o755},
+		onePage("en/index.html"),
+	})
+	site, err := FromZip(bytes.NewReader(raw), int64(len(raw)), Options{})
+	if err != nil {
+		t.Fatalf("a normal directory entry was refused: %v", err)
+	}
+	if len(site.Targets) != 1 {
+		t.Errorf("loaded %d pages, want the one real page", len(site.Targets))
 	}
 }
 
@@ -330,7 +356,8 @@ func TestFromZipCapsPagesNotArchiveEntries(t *testing.T) {
 	}
 	raw := rawArchive(t, entries)
 
-	targets, err := FromZip(bytes.NewReader(raw), int64(len(raw)), Options{Limits: Limits{MaxFiles: 2}})
+	site, err := FromZip(bytes.NewReader(raw), int64(len(raw)), Options{Limits: Limits{MaxFiles: 2}})
+	targets := site.Targets
 	if err != nil {
 		t.Fatalf("an archive of 501 entries with MaxFiles=2 is now refused: %v.\n"+
 			"If the cap is meant to count entries rather than pages, that is the fix — "+
@@ -353,7 +380,8 @@ func TestFromZipKeepsBothEntriesOfADuplicateName(t *testing.T) {
 		{name: "index.html", body: "<html>first</html>"},
 		{name: "index.html", body: "<html>second</html>"},
 	})
-	targets, err := FromZip(bytes.NewReader(raw), int64(len(raw)), Options{})
+	site, err := FromZip(bytes.NewReader(raw), int64(len(raw)), Options{})
+	targets := site.Targets
 	if err != nil {
 		t.Fatalf("a duplicate entry name is now refused: %v — update this test", err)
 	}
@@ -382,7 +410,8 @@ func TestFromDirDoesNotFollowSymlinksOutOfTheTree(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	targets, err := FromDir(root, Options{})
+	site, err := FromDir(root, Options{})
+	targets := site.Targets
 	if err != nil {
 		t.Fatal(err)
 	}

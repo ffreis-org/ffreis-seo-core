@@ -117,8 +117,8 @@ func BenchmarkAssessed(b *testing.B) {
 	b.SetBytes(corpusSize(targets))
 	b.ReportAllocs()
 	for b.Loop() {
-		if len(Assessed(targets)) != 5 {
-			b.Fatal("the bench corpus should exercise all five checks")
+		if len(Assessed(targets, Options{BaseURL: benchBaseURL})) != 7 {
+			b.Fatal("the bench corpus should exercise every check but sitemap_valid")
 		}
 	}
 }
@@ -128,7 +128,7 @@ func BenchmarkAssessed(b *testing.B) {
 // page's language set against them.
 func BenchmarkHreflangReciprocal(b *testing.B) {
 	targets := corpusOf(500)
-	check := hreflangReciprocal{base: benchBaseURL}
+	check := hreflangReciprocal{origin: benchBaseURL}
 	b.SetBytes(corpusSize(targets))
 	b.ReportAllocs()
 	for b.Loop() {
@@ -144,7 +144,7 @@ func BenchmarkHreflangWideSetAmplification(b *testing.B) {
 	for _, n := range []int{100, 200, 400} {
 		targets := wideHreflangCorpus(n)
 		b.Run(fmt.Sprint(n), func(b *testing.B) {
-			check := hreflangReciprocal{base: benchBaseURL}
+			check := hreflangReciprocal{origin: benchBaseURL}
 			b.SetBytes(corpusSize(targets))
 			b.ReportAllocs()
 			for b.Loop() {

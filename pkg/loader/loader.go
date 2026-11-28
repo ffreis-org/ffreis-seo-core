@@ -200,16 +200,23 @@ func FromZip(r io.ReaderAt, size int64, opts Options) (Site, error) {
 	var entries []entry
 	var sitemapEntry *zip.File
 	for _, f := range zr.File {
-		if f.FileInfo().IsDir() || !f.Mode().IsRegular() {
-			continue
-		}
+		// The escape check comes before the mode check, not after.
+		//
+		// An entry naming a path outside the archive root is not merely
+		// skipped quietly: an archive containing one was built to escape, and
+		// continuing to audit the rest would report on a site that is not the
+		// one submitted. That reasoning does not depend on the entry's mode,
+		// but the check used to: directory and symlink entries were skipped by
+		// the mode test above before they were ever examined, so `../x.html`
+		// with a directory mode set was silently ignored and the rest of the
+		// archive audited. Nothing was ever extracted either way — the refusal
+		// is about not reporting on the wrong site, not about traversal.
 		rel, ok := safeRel(f.Name)
 		if !ok {
-			// An entry naming a path outside the archive root is not merely
-			// skipped quietly: an archive containing one was built to escape,
-			// and continuing to audit the rest would report on a site that is
-			// not the one submitted.
 			return Site{}, fmt.Errorf("archive entry %q escapes the archive root", f.Name)
+		}
+		if f.FileInfo().IsDir() || !f.Mode().IsRegular() {
+			continue
 		}
 		if rel == SitemapName {
 			sitemapEntry = f

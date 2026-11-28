@@ -124,6 +124,27 @@ func budgetArchive(tb testing.TB, targets []outputcheck.Target) []byte {
 			tb.Fatal(err)
 		}
 	}
+	// The product's input is a real dist, which carries a sitemap, and
+	// sitemap_valid plus page_is_indexable both read it. A corpus without one
+	// would leave two checks unexercised and measure a different product.
+	var sm bytes.Buffer
+	sm.WriteString(`<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">`)
+	for i, tg := range targets {
+		loc := benchBaseURL + "/"
+		if i > 0 {
+			loc = fmt.Sprintf("%s/%s/p%04d", benchBaseURL, tg.Lang, i)
+		}
+		sm.WriteString("<url><loc>" + loc + "</loc></url>")
+	}
+	sm.WriteString(`</urlset>`)
+	w, err := zw.Create("sitemap.xml")
+	if err != nil {
+		tb.Fatal(err)
+	}
+	if _, err := w.Write(sm.Bytes()); err != nil {
+		tb.Fatal(err)
+	}
+
 	if err := zw.Close(); err != nil {
 		tb.Fatal(err)
 	}
@@ -143,12 +164,19 @@ func auditCost(tb testing.TB, raw []byte) (elapsed time.Duration, bytesAlloced, 
 	runtime.ReadMemStats(&before)
 	start := time.Now()
 
-	targets, err := loader.FromZip(bytes.NewReader(raw), int64(len(raw)), loader.Options{})
+	site, err := loader.FromZip(bytes.NewReader(raw), int64(len(raw)), loader.Options{})
 	if err != nil {
 		tb.Fatal(err)
 	}
-	findings := suite.Run(targets)
-	assessed := Assessed(targets)
+	// Rebuilt with the sitemap the archive carried, so the corpus checks that
+	// read it are measured rather than skipped.
+	opts := Options{BaseURL: benchBaseURL, Sitemap: site.Sitemap}
+	suite, err = Suite(opts)
+	if err != nil {
+		tb.Fatal(err)
+	}
+	findings := suite.Run(site.Targets)
+	assessed := Assessed(site.Targets, opts)
 
 	elapsed = time.Since(start)
 	runtime.ReadMemStats(&after)
@@ -156,9 +184,10 @@ func auditCost(tb testing.TB, raw []byte) (elapsed time.Duration, bytesAlloced, 
 	// Consume both results so nothing above is optimised away, and check the
 	// corpus really exercised the whole rule set — a budget measured on a
 	// corpus that skipped two checks would be a budget for a different product.
-	if len(assessed) != 5 {
-		tb.Fatalf("the budget corpus exercised %d of 5 checks (%v); it is not representative",
-			len(assessed), assessed)
+	// Every check the engine can emit, so the budget is the whole product's.
+	if want := len(suite.Rules) + len(suite.Corpus); len(assessed) != want {
+		tb.Fatalf("the budget corpus exercised %d of %d checks (%v); it is not representative",
+			len(assessed), want, assessed)
 	}
 	if len(findings) != 0 {
 		tb.Logf("budget corpus produced %d findings", len(findings))

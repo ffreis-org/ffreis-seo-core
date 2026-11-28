@@ -430,11 +430,21 @@ func (h hreflangReciprocal) CheckAll(targets []outputcheck.Target) []outputcheck
 	// language's results while its siblings stay in.
 	reference := sortedKeys(carrying[0].langs)
 	for _, e := range carrying[1:] {
-		if got := sortedKeys(e.langs); !equalStrings(got, reference) {
-			findings = append(findings, finding(e.target, fmt.Sprintf(
-				"advertises languages %v but %s advertises %v — an inconsistent set means some pages are missing from some languages' results",
-				got, carrying[0].target.Route, reference)))
+		got := sortedKeys(e.langs)
+		if equalStrings(got, reference) {
+			continue
 		}
+		// The difference, not both sets in full. Embedding both made the
+		// output grow as the square of the corpus: one page advertising n
+		// languages beside n pages advertising one each produced n messages
+		// of O(n) text each, measured at ~3.7x per doubling and extrapolating
+		// to hundreds of megabytes at DefaultLimits' 5000-page cap — all held
+		// live, because findings are collected rather than streamed. On an
+		// intake fed by strangers' uploads that is a memory-exhaustion path,
+		// and the difference is what a reader needed anyway.
+		findings = append(findings, finding(e.target, fmt.Sprintf(
+			"advertises %d language(s) but %s advertises %d%s — an inconsistent set means some pages are missing from some languages' results",
+			len(got), routeLabel(carrying[0].target), len(reference), describeSetDifference(got, reference))))
 	}
 
 	// Reciprocity: if A says B is its French alternate, B must say so too.
@@ -750,4 +760,51 @@ func Assessed(targets []outputcheck.Target, opts Options) []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+// describeSetDifference names what differs between two language sets, bounded
+// in length however large the sets are. Returns "" when they are equal.
+//
+// Bounded on purpose: this text goes into a finding, findings are collected
+// for the whole corpus before anything is written, and the sets are
+// attacker-supplied. A handful of names tells a reader what to fix; the
+// remainder is a count.
+func describeSetDifference(got, reference []string) string {
+	const show = 5
+	missing := notIn(reference, got)
+	extra := notIn(got, reference)
+
+	var parts []string
+	if len(missing) > 0 {
+		parts = append(parts, "missing "+summariseNames(missing, show))
+	}
+	if len(extra) > 0 {
+		parts = append(parts, "and declares "+summariseNames(extra, show)+" that it does not")
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return "; " + strings.Join(parts, ", ")
+}
+
+// notIn returns the members of a that b does not contain. Both are sorted.
+func notIn(a, b []string) []string {
+	have := make(map[string]bool, len(b))
+	for _, s := range b {
+		have[s] = true
+	}
+	var out []string
+	for _, s := range a {
+		if !have[s] {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+func summariseNames(names []string, show int) string {
+	if len(names) <= show {
+		return strings.Join(names, ", ")
+	}
+	return fmt.Sprintf("%s and %d others", strings.Join(names[:show], ", "), len(names)-show)
 }

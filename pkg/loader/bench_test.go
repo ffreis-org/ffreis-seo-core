@@ -128,7 +128,8 @@ func BenchmarkFromZip(b *testing.B) {
 	b.SetBytes(corpusBytes(files))
 	b.ReportAllocs()
 	for b.Loop() {
-		targets, err := FromZip(bytes.NewReader(raw), int64(len(raw)), Options{})
+		site, err := FromZip(bytes.NewReader(raw), int64(len(raw)), Options{})
+		targets := site.Targets
 		if err != nil {
 			b.Fatal(err)
 		}
@@ -145,7 +146,8 @@ func BenchmarkFromDir(b *testing.B) {
 	b.SetBytes(corpusBytes(files))
 	b.ReportAllocs()
 	for b.Loop() {
-		targets, err := FromDir(root, Options{})
+		site, err := FromDir(root, Options{})
+		targets := site.Targets
 		if err != nil {
 			b.Fatal(err)
 		}
