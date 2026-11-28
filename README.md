@@ -82,7 +82,7 @@ pkg/htmlscan     the tokenizer and head accessors — one parse, shared by both 
 pkg/outputcheck  the engine: Check, Selector, CorpusCheck, Registry, Suite
 pkg/conventions  the CI gate's rule corpus, with its exceptions/baseline machinery
 pkg/seorules     the audit rule set: base-URL-aware and corpus-capable
-pkg/loader       dist dir / zip archive → Site (pages + sitemap.xml)
+pkg/loader       dist dir / zip archive → Site (pages + sitemap.xml + robots.txt)
 pkg/gate         the defect classification: which checks fail a build
 pkg/enrich       the port for checks that need a browser or a network
 pkg/seo          the façade: AuditDir, AuditZip, AuditTargets
@@ -106,6 +106,7 @@ The duplication that actually cost something, two tokenizers, is gone.
 | `jsonld_valid` | Does structured data parse and declare its vocabulary, in all three shapes (object, array, `@graph`)? |
 | `hreflang_reciprocal` | Are alternates absolute, is there an x-default, is the language set consistent, and do pairs point back at each other? |
 | `sitemap_valid` | Does sitemap.xml parse, declare its namespace, and list only absolute URLs on this site? |
+| `robots_allows_crawling` | Does robots.txt let crawlers reach the pages sitemap.xml offers? |
 | `social_preview_asset` | Does a shared link render as a card? (discretionary — never moves a score) |
 
 The last two canonical and indexability checks exist because the first two were
@@ -118,19 +119,49 @@ page shipping `content="noindex,nofollow"` *satisfied* the requirement. And
 URL, so a page canonicalising to the homepage passed while telling search
 engines to index something else instead of itself.
 
-Neither is reported bluntly, because a blunt version of either is unusable. A
-404, a thank-you page or an internal search result is *correctly* noindexed, so
-`page_is_indexable` reports only the two unambiguous cases: the page is listed
-in `sitemap.xml` (the site is asking to index it and refusing, which cannot
-both be intended) or it is the site root. And both canonical and hreflang
-resolution first ask whether the URL is simply the same page under a language
-prefix this build does not contain — the fleet builds multi-language sites one
+`robots_allows_crawling` is the third of the same family — `Disallow: /` is one
+line, it is easy to leave behind after a staging deploy, and nothing else in an
+audit notices it.
+
+None of the three is reported bluntly, because a blunt version of any of them
+is unusable. A 404, a thank-you page or an internal search result is
+*correctly* noindexed; `/admin/` is *correctly* disallowed; and
+casaboa.ffreis.com is a dev-only deployment whose robots.txt says
+`Disallow: /` in so many words, with a comment explaining why. A gate that
+fails those builds is a gate that gets deleted.
+
+So each reports only a **contradiction**, which is what `sitemap.xml` makes
+possible now that the loader carries it. A sitemap is a request to index, so a
+page it offers that also forbids indexing, or that robots.txt disallows, is a
+site asking for two incompatible things — whichever the owner meant, it is not
+both. `page_is_indexable` adds the site root, where no arrangement of the rest
+compensates. Everything else stays silent. A production site that is closed to
+crawling and ships no sitemap is therefore *not* reported: this library decides
+builds, and "is this site meant to be indexed at all" is not a question the
+artifact answers. Submitting a site for a paid audit does imply the intent,
+which makes it the advisor's to raise rather than the gate's.
+
+And both canonical and hreflang resolution first ask whether the URL is simply
+the same page under a language prefix this build does not contain — the fleet builds multi-language sites one
 language at a time, so a dist holds pages at its root whose canonicals and
 alternates correctly name the deployed `/en/` URLs. Reporting those fired on
 every page of several live sites before it was fixed. The discrimination is
 that dropping one leading segment yields exactly this page *and* the segment
 dropped looks like a language tag; without the second half, a root page
 canonicalising to `/about/` was excused as a partial build.
+
+### What is deliberately not checked
+
+`sitemap_valid` does **not** report a `<loc>` naming no page in the audited
+build, though the data to do so is now right there. That was written, measured
+and withdrawn: a sitemap covers the whole deployed site while one dist covers
+one build of it, and this fleet builds multi-language sites one language at a
+time. On the eight real corpora it produced 9 findings on `ffreis-flat` and 14
+on `flemming-flat`, none of them defects. Nothing in the input separates "the
+sitemap lists a 404" from "this build is a subset of the site", and the
+language-prefix discrimination used elsewhere does not cover it. A sitemap full
+of 404s is a real defect worth catching one day, but it needs something this
+input does not carry — a crawl, or the deployed site to compare against.
 
 ## Blocking vs. advisory
 

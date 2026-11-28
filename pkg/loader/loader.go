@@ -83,6 +83,11 @@ var ErrNoPages = errors.New("no HTML pages found")
 // deliberately never does.
 const SitemapName = "sitemap.xml"
 
+// RobotsName is robots.txt's path relative to the output root. Like the
+// sitemap it is a site-level file, and like the sitemap it is read here
+// because the rule that judges it has nothing to read it from.
+const RobotsName = "robots.txt"
+
 // Site is everything one audit input provides: the pages, and the site-level
 // files that are not pages.
 //
@@ -96,6 +101,9 @@ type Site struct {
 	// Sitemap is the raw bytes of sitemap.xml at the output root, nil when
 	// the input shipped none.
 	Sitemap []byte
+	// Robots is the raw bytes of robots.txt at the output root, nil when the
+	// input shipped none.
+	Robots []byte
 }
 
 // FromDir loads every .html file under root.
@@ -151,16 +159,21 @@ func FromDir(root string, opts Options) (Site, error) {
 		})
 	}
 
-	sitemap, err := readSitemapFile(filepath.Join(abs, SitemapName), limits.MaxFileBytes)
+	sitemap, err := readSiteFile(filepath.Join(abs, SitemapName), SitemapName, limits.MaxFileBytes)
 	if err != nil {
 		return Site{}, err
 	}
-	return Site{Targets: targets, Sitemap: sitemap}, nil
+	robots, err := readSiteFile(filepath.Join(abs, RobotsName), RobotsName, limits.MaxFileBytes)
+	if err != nil {
+		return Site{}, err
+	}
+	return Site{Targets: targets, Sitemap: sitemap, Robots: robots}, nil
 }
 
-// readSitemapFile reads the sitemap when there is one. Absent is not an error:
-// a site that ships no sitemap is reported as unassessed, not as a defect.
-func readSitemapFile(p string, limit int64) ([]byte, error) {
+// readSiteFile reads one site-level file when there is one. Absent is not an
+// error: a site that ships no sitemap or no robots.txt is reported as
+// unassessed, not as a defect.
+func readSiteFile(p, name string, limit int64) ([]byte, error) {
 	f, err := os.Open(p)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
@@ -174,7 +187,7 @@ func readSitemapFile(p string, limit int64) ([]byte, error) {
 		return nil, err
 	}
 	if int64(len(body)) > limit {
-		return nil, fmt.Errorf("%s is larger than the %d-byte limit", SitemapName, limit)
+		return nil, fmt.Errorf("%s is larger than the %d-byte limit", name, limit)
 	}
 	return body, nil
 }
@@ -198,7 +211,7 @@ func FromZip(r io.ReaderAt, size int64, opts Options) (Site, error) {
 		file *zip.File
 	}
 	var entries []entry
-	var sitemapEntry *zip.File
+	var sitemapEntry, robotsEntry *zip.File
 	for _, f := range zr.File {
 		// The escape check comes before the mode check, not after.
 		//
@@ -220,6 +233,10 @@ func FromZip(r io.ReaderAt, size int64, opts Options) (Site, error) {
 		}
 		if rel == SitemapName {
 			sitemapEntry = f
+			continue
+		}
+		if rel == RobotsName {
+			robotsEntry = f
 			continue
 		}
 		if !isHTML(rel) {
@@ -285,26 +302,36 @@ func FromZip(r io.ReaderAt, size int64, opts Options) (Site, error) {
 		targets = append(targets, outputcheck.Target{Route: route, Lang: lang, HTML: string(body)})
 	}
 
-	var sitemap []byte
-	if sitemapEntry != nil {
-		// Counted against the same per-file limit as a page, and against the
-		// total, so a sitemap cannot be the one unbounded entry in an
-		// otherwise bounded archive.
-		// Counted against the same per-file limit as a page, and against the
-		// total, so a sitemap cannot be the one unbounded entry in an
-		// otherwise bounded archive.
-		if declared := sitemapEntry.UncompressedSize64; declared > maxFileBytes {
-			return Site{}, fmt.Errorf("%s declares %d bytes, over the %d-byte limit", SitemapName, declared, limits.MaxFileBytes)
+	// Both site-level files are held to the same per-file limit as a page, and
+	// to the total, so neither can be the one unbounded entry in an otherwise
+	// bounded archive.
+	readSiteEntry := func(f *zip.File, name string) ([]byte, error) {
+		if f == nil {
+			return nil, nil
 		}
-		sitemap, err = readCapped(sitemapEntry, limits.MaxFileBytes)
+		if declared := f.UncompressedSize64; declared > maxFileBytes {
+			return nil, fmt.Errorf("%s declares %d bytes, over the %d-byte limit", name, declared, limits.MaxFileBytes)
+		}
+		body, err := readCapped(f, limits.MaxFileBytes)
 		if err != nil {
-			return Site{}, fmt.Errorf("%s: %w", SitemapName, err)
+			return nil, fmt.Errorf("%s: %w", name, err)
 		}
-		if total+int64(len(sitemap)) > limits.MaxTotalBytes {
-			return Site{}, fmt.Errorf("archive expands past the %d-byte total limit", limits.MaxTotalBytes)
+		total += int64(len(body))
+		if total > limits.MaxTotalBytes {
+			return nil, fmt.Errorf("archive expands past the %d-byte total limit", limits.MaxTotalBytes)
 		}
+		return body, nil
 	}
-	return Site{Targets: targets, Sitemap: sitemap}, nil
+
+	sitemap, err := readSiteEntry(sitemapEntry, SitemapName)
+	if err != nil {
+		return Site{}, err
+	}
+	robots, err := readSiteEntry(robotsEntry, RobotsName)
+	if err != nil {
+		return Site{}, err
+	}
+	return Site{Targets: targets, Sitemap: sitemap, Robots: robots}, nil
 }
 
 // readCapped decompresses one entry, refusing at limit+1 bytes.

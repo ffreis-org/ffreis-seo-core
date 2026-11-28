@@ -138,6 +138,7 @@ func TestTheShippedClassification(t *testing.T) {
 		// reading of "advisory" that fits a page absent from search results.
 		seorules.CheckIndexable:     Blocking,
 		seorules.CheckCanonicalSelf: Blocking,
+		seorules.CheckRobotsAllows:  Blocking,
 	}
 	p := Default()
 	if len(p.Classes) != len(want) {

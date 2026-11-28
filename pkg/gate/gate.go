@@ -31,6 +31,7 @@
 //	sitemap_valid              (not scored)   → Blocking, by exception
 //	page_is_indexable          (not scored)   → Blocking, by exception
 //	canonical_points_at_this_page (not scored) → Blocking, by exception
+//	robots_allows_crawling     (not scored)   → Blocking, by exception
 //
 // # The three exceptions, and why they are exceptions
 //
@@ -52,8 +53,8 @@
 // blocks builds but feeds no scored dimension is exactly the drift both
 // guards exist to catch.
 //
-// page_is_indexable and canonical_points_at_this_page are exceptions on the
-// same footing, and for a blunter reason: each detects a page that has removed
+// page_is_indexable, canonical_points_at_this_page and robots_allows_crawling
+// are exceptions on the same footing, and for a blunter reason: each detects a page that has removed
 // itself from the index outright. There is no reading of "advisory" that fits
 // a page which is absent from search results. They postdate 3dae8ae entirely,
 // so the registry could not have scored them; the advisor owes all three a
@@ -133,6 +134,7 @@ func Default() Policy {
 		seorules.CheckSitemapValid:       Blocking,
 		seorules.CheckIndexable:          Blocking,
 		seorules.CheckCanonicalSelf:      Blocking,
+		seorules.CheckRobotsAllows:       Blocking,
 	}}
 }
 

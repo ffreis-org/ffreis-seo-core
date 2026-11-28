@@ -37,6 +37,19 @@ func (sitemapValid) Name() string { return CheckSitemapValid }
 
 // CheckAll ignores the page set: a sitemap is a site-level file, and its bytes
 // arrive with the rule rather than from a target.
+//
+// It deliberately does NOT report a <loc> that names no page in the audited
+// build, though the data to do so is right here. That was written, measured
+// and withdrawn: a sitemap covers the whole deployed site, while one dist
+// covers one build of it, and this fleet builds multi-language sites one
+// language at a time. On the eight real corpora it produced 9 findings on
+// ffreis-flat and 14 on flemming-flat, none of them defects — the sitemap
+// legitimately lists URLs that this artifact does not contain. There is no
+// signal in the input that separates "the sitemap lists a 404" from "this
+// build is a subset of the site", and the language-prefix discrimination used
+// elsewhere does not cover it. A sitemap full of 404s is a real defect and
+// worth catching one day, but it needs something this input does not carry —
+// a crawl, or the deployed site to compare against.
 func (s sitemapValid) CheckAll([]outputcheck.Target) []outputcheck.Finding {
 	if len(s.xml) == 0 {
 		return nil // no sitemap shipped; reported as unassessed, not as a defect

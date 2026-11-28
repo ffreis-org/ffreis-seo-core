@@ -69,6 +69,10 @@ type Options struct {
 	// refuses to build.
 	BaseURL string
 
+	// Robots is the raw bytes of the site's robots.txt, nil when the input
+	// shipped none. Carried here for the same reason as Sitemap.
+	Robots []byte
+
 	// Sitemap is the raw bytes of the site's sitemap.xml, nil when the input
 	// shipped none. It arrives here rather than being read by the rule
 	// because a zip upload is never extracted, so there is nothing to read
@@ -87,6 +91,7 @@ const (
 	CheckSitemapValid       = "sitemap_valid"
 	CheckIndexable          = "page_is_indexable"
 	CheckCanonicalSelf      = "canonical_points_at_this_page"
+	CheckRobotsAllows       = "robots_allows_crawling"
 )
 
 // sitemapFileName mirrors loader.SitemapName. It is duplicated rather than
@@ -136,6 +141,7 @@ func Suite(opts Options) (outputcheck.Suite, error) {
 			// asks whether the URL a page claims is a different audited page.
 			indexable{origin: origin, sitemap: opts.Sitemap},
 			canonicalSelf{origin: origin},
+			robotsAllows{origin: origin, robots: opts.Robots, sitemap: opts.Sitemap},
 		},
 	}, nil
 }
@@ -757,6 +763,9 @@ func Assessed(targets []outputcheck.Target, opts Options) []string {
 	// the whole Assessed mechanism exists to prevent.
 	if len(opts.Sitemap) > 0 {
 		out = append(out, CheckSitemapValid)
+	}
+	if len(opts.Robots) > 0 {
+		out = append(out, CheckRobotsAllows)
 	}
 	sort.Strings(out)
 	return out
