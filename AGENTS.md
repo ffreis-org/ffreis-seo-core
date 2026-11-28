@@ -78,6 +78,24 @@ of taste, and the opposite default would turn every rename into a silent hole.
 - **An enricher's error is not an empty finding list.** `pkg/seo` wraps it in
   `enrich.ErrFailed` and returns it. A browser that would not start must not be
   publishable as a page with nothing wrong with it.
+- **The three "has this site closed itself off" checks report a
+  contradiction, not a condition.** `page_is_indexable`,
+  `canonical_points_at_this_page` and `robots_allows_crawling` each look
+  trivially simplifiable — "report every noindex", "report every canonical
+  that is not self-referential", "report every `Disallow: /`" — and every one
+  of those simplifications has been measured against the real corpora and
+  found to fire on correct sites. A 404 is correctly noindexed. `/admin/` is
+  correctly disallowed. casaboa.ffreis.com is a dev deployment whose
+  robots.txt says `Disallow: /` in a comment-explained line. The fleet builds
+  multi-language sites one language at a time, so a dist holds pages whose
+  canonicals and alternates name `/en/` URLs the artifact does not contain.
+  Each check therefore requires a second fact that makes the first
+  unambiguous — usually that sitemap.xml *offers* the page — and the
+  partial-build discrimination requires both that stripping one leading
+  segment yields this exact page and that the segment looks like a language
+  tag. Dropping either half reintroduces findings on sites that are correct,
+  and a gate that fails correct sites is one somebody deletes.
+
 - **`seorules.Suite` refuses to build without a base URL.** Degrading the
   canonical check to "looks like a URL" under the same name would pass a page
   canonicalised to a staging host — the most consequential canonical defect
@@ -128,13 +146,16 @@ found".
 - [ ] The `TODO(consolidation)` in `pkg/seorules` — re-express the overlapping
       conventions rules as adapters over the audit checks, *after* the compiler
       is on this module.
-- [x] `pkg/sitemap` coverage: 69% → 94%. `cmd/seo`: 0% → 89%.
+- [x] `pkg/sitemap` coverage: 69% → 94%. `cmd/seo`: 0% → 94.5%.
 - [ ] `pkg/sitemap`'s YAML parser rejects a list marker alone on its line
       (`-` alone, and equally `-` followed by a space), because `parseLine`
       trims before testing for the marker-plus-space prefix, and the
       resulting error names the *following* line. Fix it
       **after** the compiler is on this module, so the lift stays verifiable
-      as a no-op. `startNewURLItem`'s `itemKV == ""` branch is dead code for
+      as a no-op — which, now that this repo stays private and the compiler is
+      public, may never happen. If the compiler's visibility is not changed,
+      that precondition is unreachable and this should be fixed on its own
+      merits instead of waiting. `startNewURLItem`'s `itemKV == ""` branch is dead code for
       the same reason and goes with it. Pinned by
       `TestLoadConfigRejectsAListMarkerAloneOnItsLine`.
 
