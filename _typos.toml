@@ -6,6 +6,12 @@
 # TestAuditDirReportsAMisZippedProject covers a MIS-ZIPPED archive.
 # Allowlisting the fragment beats scattering inline disable comments, and beats
 # rewording correct prose to satisfy a tokenizer.
+# "caf" is the ASCII fragment of "caf\xe9" (café written with a latin-1 byte),
+# used in pkg/htmlscan's defect cases because latin-1 is the likeliest encoding
+# in a zip of an older site and was one of the inputs that broke the tokenizer.
+# typos' word-boundary handling around the non-ASCII byte flags the fragment
+# against "calf". Same allowlisting, and the same reason, as ffreis-forma.
 [default.extend-words]
 mis = "mis"
 Mis = "Mis"
+caf = "caf"
