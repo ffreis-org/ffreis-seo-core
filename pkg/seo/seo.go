@@ -126,7 +126,7 @@ func AuditTargets(targets []outputcheck.Target, req Request) (Result, error) {
 }
 
 func audit(site loader.Site, req Request) (Result, error) {
-	opts := seorules.Options{BaseURL: req.BaseURL, Sitemap: site.Sitemap}
+	opts := seorules.Options{BaseURL: req.BaseURL, Sitemap: site.Sitemap, Robots: site.Robots}
 	suite, err := seorules.Suite(opts)
 	if err != nil {
 		return Result{}, err

@@ -442,3 +442,95 @@ func TestEscapingSitemapEntryIsRefused(t *testing.T) {
 // written for it passes against both the correct and the incorrect
 // comparison, for the wrong reason. That indistinguishability is the point:
 // it is why this is a bypassable pre-check rather than a zip-bomb hole.
+
+// robots.txt is the second site-level file, carried for the same reason as the
+// sitemap: the rule that judges it has nothing to read it from, and a zip is
+// never extracted.
+const aRobotsTxt = "User-agent: *\nAllow: /\nSitemap: https://example.com/sitemap.xml\n"
+
+func TestBothIntakePathsCarryRobots(t *testing.T) {
+	files := map[string]string{
+		"index.html":  "<html></html>",
+		"robots.txt":  aRobotsTxt,
+		"sitemap.xml": aSitemap,
+	}
+	t.Run("dir", func(t *testing.T) {
+		site, err := FromDir(writeTree(t, files), Options{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(site.Robots) != aRobotsTxt {
+			t.Errorf("robots.txt not carried: %q", site.Robots)
+		}
+		if len(site.Targets) != 1 {
+			t.Errorf("loaded %d targets; robots.txt and sitemap.xml are not pages", len(site.Targets))
+		}
+	})
+	t.Run("zip", func(t *testing.T) {
+		raw := buildZip(t, files)
+		site, err := FromZip(bytes.NewReader(raw), int64(len(raw)), Options{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(site.Robots) != aRobotsTxt {
+			t.Errorf("robots.txt not carried: %q", site.Robots)
+		}
+		if len(site.Targets) != 1 {
+			t.Errorf("loaded %d targets; robots.txt and sitemap.xml are not pages", len(site.Targets))
+		}
+	})
+}
+
+func TestRobotsIsOptional(t *testing.T) {
+	site, err := FromDir(writeTree(t, map[string]string{"index.html": "<html></html>"}), Options{})
+	if err != nil {
+		t.Fatalf("a site with no robots.txt failed to load: %v", err)
+	}
+	if site.Robots != nil {
+		t.Errorf("invented a robots.txt: %q", site.Robots)
+	}
+}
+
+func TestRobotsIsSubjectToTheSizeLimit(t *testing.T) {
+	big := strings.Repeat("x", 500)
+	files := map[string]string{"index.html": "<html></html>", "robots.txt": big}
+	t.Run("dir", func(t *testing.T) {
+		if _, err := FromDir(writeTree(t, files), Options{Limits: Limits{MaxFileBytes: 100}}); err == nil {
+			t.Error("an oversized robots.txt was accepted")
+		}
+	})
+	t.Run("zip", func(t *testing.T) {
+		raw := buildZip(t, files)
+		if _, err := FromZip(bytes.NewReader(raw), int64(len(raw)), Options{Limits: Limits{MaxFileBytes: 100}}); err == nil {
+			t.Error("an oversized robots.txt was accepted")
+		}
+	})
+}
+
+// Both site-level files count against the total, so neither can be the one
+// unbounded entry in an otherwise bounded archive.
+func TestSiteFilesCountAgainstTheTotalLimit(t *testing.T) {
+	page := "<html>" + strings.Repeat("x", 200) + "</html>"
+	raw := buildZip(t, map[string]string{
+		"index.html":  page,
+		"sitemap.xml": strings.Repeat("s", 200),
+		"robots.txt":  strings.Repeat("r", 200),
+	})
+	_, err := FromZip(bytes.NewReader(raw), int64(len(raw)),
+		Options{Limits: Limits{MaxFileBytes: 1 << 10, MaxTotalBytes: 300, MaxFiles: 10}})
+	if err == nil {
+		t.Error("the site-level files were not counted against the total limit")
+	}
+}
+
+// An escaping robots.txt is refused like any other escaping entry, rather than
+// quietly becoming the site's robots.txt.
+func TestEscapingRobotsEntryIsRefused(t *testing.T) {
+	raw := buildZip(t, map[string]string{
+		"index.html":    "<html></html>",
+		"../robots.txt": aRobotsTxt,
+	})
+	if _, err := FromZip(bytes.NewReader(raw), int64(len(raw)), Options{}); err == nil {
+		t.Error("an escaping robots.txt entry was accepted")
+	}
+}

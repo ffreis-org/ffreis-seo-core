@@ -145,6 +145,17 @@ func budgetArchive(tb testing.TB, targets []outputcheck.Target) []byte {
 		tb.Fatal(err)
 	}
 
+	// And robots.txt, which robots_allows_crawling reads. Written the way the
+	// fleet's sites actually write it, so the matcher is measured against the
+	// real shape rather than a contrived one.
+	rb, err := zw.Create("robots.txt")
+	if err != nil {
+		tb.Fatal(err)
+	}
+	if _, err := rb.Write([]byte("User-agent: *\nAllow: /\nSitemap: " + benchBaseURL + "/sitemap.xml\n")); err != nil {
+		tb.Fatal(err)
+	}
+
 	if err := zw.Close(); err != nil {
 		tb.Fatal(err)
 	}
@@ -169,7 +180,7 @@ func auditCost(tb testing.TB, raw []byte) (elapsed time.Duration, bytesAlloced, 
 	// it in, so Suite construction is now inside the measurement. It builds a
 	// handful of structs and does not move the numbers; the alternative is a
 	// budget for an intake path nobody runs.
-	opts := Options{BaseURL: benchBaseURL, Sitemap: site.Sitemap}
+	opts := Options{BaseURL: benchBaseURL, Sitemap: site.Sitemap, Robots: site.Robots}
 	suite, err := Suite(opts)
 	if err != nil {
 		tb.Fatal(err)
