@@ -53,7 +53,7 @@ Shapes this case covers:
 
 Shapes this case covers:
 
-- clean-URL pages (<name>/index.html)
+- clean-URL pages (`<name>/index.html`)
 - a real multi-language tree, both halves present
 - hreflang alternates that resolve to pages that are actually in the corpus
 - the shape ffreis-website-deployer ships, which is NOT the shape the SEO workflow gates
@@ -103,12 +103,12 @@ Shapes this case covers:
 - Source (data): `git@github.com:FelipeFuhr/flemming-data.git` @ `add179ef4d7610be44d4eb158a077ca7038b1660`
 - Source (shared_js): `git@github.com:FelipeFuhr/ffreis-web-forms.git` @ `30c4d49d6fc6b3ac55d18a7688d8e16353f0d976`
 
-> Same bytes as flemming-flat, different base URL. Both spellings of this host are live in the fleet — the SEO workflow passes https://www.flemming.com.br while the site's inventory entry gives its event collector as https://flemming.com.br — so a one-character base-url mistake is a realistic misconfiguration rather than an invented one. It is the only case that exercises the off-site families at all: every correctly built site in the corpus agrees with its own base URL.
+> Same bytes as flemming-flat, different base URL. Both spellings of this host are live in the fleet — the SEO workflow passes `https://www.flemming.com.br` while the site's inventory entry gives its event collector as `https://flemming.com.br` — so a one-character base-url mistake is a realistic misconfiguration rather than an invented one. It is the only case that exercises the off-site families at all: every correctly built site in the corpus agrees with its own base URL.
 
 Shapes this case covers:
 
 - every canonical points outside the base URL — the off-site canonical case, which no correctly configured site produces
-- every sitemap <loc> points outside the base URL
+- every sitemap `<loc>` points outside the base URL
 - every hreflang alternate is off-site, which is a legitimate choice and must stay silent on both sides
 
 | file | bytes |
@@ -204,4 +204,3 @@ Shapes this case covers:
 | file | bytes |
 | --- | --- |
 | `index.html` | 7976 |
-

@@ -62,7 +62,7 @@ CASES = {
         },
         "shared_js_files": ["ffreis-ask.js", "ffreis-web-forms.js"],
         "shapes": [
-            "clean-URL pages (<name>/index.html)",
+            "clean-URL pages (`<name>/index.html`)",
             "a real multi-language tree, both halves present",
             "hreflang alternates that resolve to pages that are actually in the corpus",
             "the shape ffreis-website-deployer ships, which is NOT the shape the "
@@ -108,15 +108,15 @@ CASES = {
         "shapes": [
             "every canonical points outside the base URL — the off-site "
             "canonical case, which no correctly configured site produces",
-            "every sitemap <loc> points outside the base URL",
+            "every sitemap `<loc>` points outside the base URL",
             "every hreflang alternate is off-site, which is a legitimate "
             "choice and must stay silent on both sides",
         ],
         "note": "Same bytes as flemming-flat, different base URL. Both "
                 "spellings of this host are live in the fleet — the SEO "
-                "workflow passes https://www.flemming.com.br while the site's "
-                "inventory entry gives its event collector as "
-                "https://flemming.com.br — so a one-character base-url "
+                "workflow passes `https://www.flemming.com.br` while the "
+                "site's inventory entry gives its event collector as "
+                "`https://flemming.com.br` — so a one-character base-url "
                 "mistake is a realistic misconfiguration rather than an "
                 "invented one. It is the only case that exercises the "
                 "off-site families at all: every correctly built site in the "
@@ -312,7 +312,10 @@ def write_markdown(manifest: dict, path: pathlib.Path) -> None:
             lines += [f"| `{f['path']}` | {f['bytes']} |"]
         lines += [""]
     header += [f"{len(manifest['cases'])} cases, {total} files.", ""]
-    path.write_text("\n".join(header + lines) + "\n", encoding="utf-8")
+    body = header + lines
+    while body and body[-1] == "":
+        body.pop()
+    path.write_text("\n".join(body) + "\n", encoding="utf-8")
 
 
 def main():
