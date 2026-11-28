@@ -15,3 +15,12 @@
 mis = "mis"
 Mis = "Mis"
 caf = "caf"
+
+# testdata/corpus/ is real compiled output from live sites, most of it in
+# Portuguese ("Curso", "processos", "foto"), and some of it third-party
+# vendored JS. It is evidence, not prose: it is byte-for-byte what the
+# compiler emitted, and editing it to satisfy a spell-checker would destroy
+# the only thing it is for. Excluded wholesale rather than allowlisted word by
+# word, because the list would grow with every corpus refresh.
+[files]
+extend-exclude = ["testdata/corpus/**"]

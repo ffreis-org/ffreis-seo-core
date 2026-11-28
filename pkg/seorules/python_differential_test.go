@@ -62,6 +62,7 @@
 package seorules_test
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -71,6 +72,7 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ffreis-org/ffreis-seo-core/pkg/loader"
 	"github.com/ffreis-org/ffreis-seo-core/pkg/outputcheck"
@@ -115,7 +117,7 @@ const (
 	familyCanonicalAbsentOrRelative = "canonical-absent-or-relative"
 	familyCanonicalOffSite          = "canonical-off-site"
 
-	familyJSONLDUnparseable  = "jsonld-unparseable"
+	familyJSONLDUnparsable   = "jsonld-unparsable"
 	familyJSONLDContext      = "jsonld-context-not-schema-org"
 	familyJSONLDType         = "jsonld-type-absent"
 	familyJSONLDGraphNotList = "jsonld-graph-not-a-list"
@@ -131,12 +133,26 @@ const (
 	// not name this language) and the Python two; all are the same question.
 	familyHreflangGraph = "hreflang-graph-not-reciprocal"
 
-	// familySitemap* have no counterpart in pkg/seorules at all. See
-	// TestPythonDifferentialSitemapHasNoGoEquivalent.
+	// familySitemap* had no counterpart in pkg/seorules when this test was
+	// written -- 05-sitemap.py was the one checker never ported. It is ported
+	// now, as sitemap_valid, so these four are compared rather than
+	// quarantined. See TestPythonDifferentialSitemapNowAgrees.
 	familySitemapEmpty      = "sitemap-no-loc-elements"
 	familySitemapLoc        = "sitemap-loc-not-absolute"
 	familySitemapOffSite    = "sitemap-loc-off-site"
 	familySitemapInvalidXML = "sitemap-invalid-xml"
+
+	// GO-ONLY. Four things the engine checks that no Python checker did, so
+	// the Python can only ever report zero of them. They are declared below
+	// rather than left to fail the equivalence test, because "the Go found
+	// something the Python could not" is the opposite of a divergence to
+	// worry about -- but it still has to be declared, so that a Go finding
+	// appearing in a family the Python *does* cover is never silently
+	// absorbed into one of these.
+	familySitemapNamespace = "GO-ONLY-sitemap-namespace-absent"
+	familyPageNoindex      = "GO-ONLY-page-forbids-indexing"
+	familyCanonicalNotSelf = "GO-ONLY-canonical-names-another-page"
+	familyRobotsBlocks     = "GO-ONLY-robots-blocks-offered-pages"
 
 	// familyPythonCrashed is not a defect in a page. It is the Python dying
 	// with a traceback instead of reporting anything, which is the first
@@ -159,11 +175,6 @@ var declaredDivergences = []struct {
 	why    string
 }{
 	{
-		family: familyHreflangGraph,
-		why: "documented divergence 2 (hreflang resolution), which is total — " +
-			"see TestPythonDifferentialHreflangResolutionDiverges",
-	},
-	{
 		family: familyJSONLDType,
 		cases:  []string{"knowalchemy-graph"},
 		why: "documented divergence 1, @graph half — " +
@@ -175,21 +186,24 @@ var declaredDivergences = []struct {
 		why: "documented divergence 1, array half — " +
 			"see TestPythonDifferentialJSONLDArrayCrashesPython",
 	},
+	// The four GO-ONLY families. The Python reports zero of each because no
+	// Python checker looked at them; the Go reporting more is the engine being
+	// better than what it replaced, not drifting from it.
 	{
-		family: familySitemapEmpty,
-		why:    "no Go equivalent — see TestPythonDifferentialSitemapHasNoGoEquivalent",
+		family: familySitemapNamespace,
+		why:    "Go-only: no Python checker read the sitemap's namespace — see TestPythonDifferentialGoOnlyFamiliesAreGoOnly",
 	},
 	{
-		family: familySitemapLoc,
-		why:    "no Go equivalent — see TestPythonDifferentialSitemapHasNoGoEquivalent",
+		family: familyPageNoindex,
+		why:    "Go-only: no Python checker read a robots directive — see TestPythonDifferentialGoOnlyFamiliesAreGoOnly",
 	},
 	{
-		family: familySitemapOffSite,
-		why:    "no Go equivalent — see TestPythonDifferentialSitemapHasNoGoEquivalent",
+		family: familyCanonicalNotSelf,
+		why:    "Go-only: the Python only compared a canonical to the base URL — see TestPythonDifferentialGoOnlyFamiliesAreGoOnly",
 	},
 	{
-		family: familySitemapInvalidXML,
-		why:    "no Go equivalent — see TestPythonDifferentialSitemapHasNoGoEquivalent",
+		family: familyRobotsBlocks,
+		why:    "Go-only: no Python checker read robots.txt — see TestPythonDifferentialGoOnlyFamiliesAreGoOnly",
 	},
 }
 
@@ -223,7 +237,7 @@ type rule struct {
 // message must precede a broader one.
 var pythonRules = []rule{
 	// 01-structured-data.py
-	{contains: []string{"invalid JSON-LD"}, family: familyJSONLDUnparseable},
+	{contains: []string{"invalid JSON-LD"}, family: familyJSONLDUnparsable},
 	{contains: []string{"JSON-LD @context missing schema.org"}, family: familyJSONLDContext},
 	{contains: []string{"JSON-LD missing @type"}, family: familyJSONLDType},
 	// 02-meta-completeness.py
@@ -263,8 +277,8 @@ var goRules = []rule{
 	{contains: []string{`no <link rel="canonical">`}, family: familyCanonicalAbsentOrRelative},
 	{contains: []string{"canonical", "is not absolute"}, family: familyCanonicalAbsentOrRelative},
 	{contains: []string{"canonical", "points outside"}, family: familyCanonicalOffSite},
-	{contains: []string{"is empty", "JSON-LD"}, family: familyJSONLDUnparseable},
-	{contains: []string{"is not valid JSON"}, family: familyJSONLDUnparseable},
+	{contains: []string{"is empty", "JSON-LD"}, family: familyJSONLDUnparsable},
+	{contains: []string{"is not valid JSON"}, family: familyJSONLDUnparsable},
 	{contains: []string{"has no @context"}, family: familyJSONLDContext},
 	{contains: []string{"declares @context"}, family: familyJSONLDContext},
 	{contains: []string{"has no @type"}, family: familyJSONLDType},
@@ -272,10 +286,25 @@ var goRules = []rule{
 	{contains: []string{"is not a JSON object or list"}, family: familyJSONLDNotObject},
 	{contains: []string{"hreflang", "which is not an absolute URL"}, family: familyHreflangNotAbsolute},
 	{contains: []string{"has no x-default"}, family: familyHreflangNoXDefault},
-	{contains: []string{"advertises languages"}, family: familyHreflangLangSet},
+	{contains: []string{"language(s) but"}, family: familyHreflangLangSet},
 	{contains: []string{"was not found in the pages audited"}, family: familyHreflangGraph},
 	{contains: []string{"declares no hreflang of its own"}, family: familyHreflangGraph},
-	{contains: []string{"does not point back with hreflang"}, family: familyHreflangGraph},
+	{contains: []string{"does not list this one as an alternate"}, family: familyHreflangGraph},
+
+	// sitemap_valid, the port of 05-sitemap.py.
+	{contains: []string{"sitemap.xml is not well-formed XML"}, family: familySitemapInvalidXML},
+	{contains: []string{"sitemap.xml declares no <loc>"}, family: familySitemapEmpty},
+	{contains: []string{"sitemap <loc>", "is not an absolute URL"}, family: familySitemapLoc},
+	{contains: []string{"sitemap <loc>", "is not under"}, family: familySitemapOffSite},
+
+	// Go-only: no Python checker looked at any of these.
+	{contains: []string{"does not declare the sitemap namespace"}, family: familySitemapNamespace},
+	{contains: []string{"front page declares"}, family: familyPageNoindex},
+	{contains: []string{"sitemap.xml lists it"}, family: familyPageNoindex},
+	{contains: []string{"a different page in this build"}, family: familyCanonicalNotSelf},
+	{contains: []string{"names no page in this build"}, family: familyCanonicalNotSelf},
+	{contains: []string{"robots.txt disallows /"}, family: familyRobotsBlocks},
+	{contains: []string{"robots.txt disallows it for"}, family: familyRobotsBlocks},
 }
 
 func classify(rules []rule, message string) (string, bool) {
@@ -359,9 +388,14 @@ type pythonRun struct {
 
 func runPythonBaseline(t *testing.T, python, baselineDir, dist, baseURL string) []pythonRun {
 	t.Helper()
+	// Bounded: one of these checkers used to be quadratic, and a baseline
+	// script that hangs would hang the whole suite rather than fail it.
+	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
+	defer cancel()
+
 	runs := make([]pythonRun, 0, len(pythonScripts))
 	for _, script := range pythonScripts {
-		cmd := exec.Command(python, filepath.Join(baselineDir, script)) //nolint:gosec // fixed archive path
+		cmd := exec.CommandContext(ctx, python, filepath.Join(baselineDir, script))
 		cmd.Env = append(os.Environ(), "DIST_PATH="+dist, "BASE_URL="+baseURL)
 		var out, errb strings.Builder
 		cmd.Stdout = &out
@@ -445,11 +479,19 @@ func dedupeCanonical(t tally) {
 // the findings under the same page identity.
 func normaliseGo(t *testing.T, dist, baseURL string) (tally, []outputcheck.Target) {
 	t.Helper()
-	targets, err := loader.FromDir(dist, loader.Options{})
+	site, err := loader.FromDir(dist, loader.Options{})
 	if err != nil {
 		t.Fatalf("loading %s: %v", dist, err)
 	}
-	suite, err := seorules.Suite(seorules.Options{BaseURL: baseURL})
+	targets := site.Targets
+	// Built from everything the loader found, including the site-level files,
+	// because sitemap_valid and robots_allows_crawling read them and a suite
+	// without them would compare a different engine to the Python.
+	suite, err := seorules.Suite(seorules.Options{
+		BaseURL: baseURL,
+		Sitemap: site.Sitemap,
+		Robots:  site.Robots,
+	})
 	if err != nil {
 		t.Fatalf("building suite for %s: %v", baseURL, err)
 	}
@@ -465,10 +507,21 @@ func normaliseGo(t *testing.T, dist, baseURL string) (tally, []outputcheck.Targe
 	}
 	got := tally{}
 	for _, f := range suite.Run(targets) {
+		// Not every finding is addressed to a page. sitemap_valid and
+		// robots_allows_crawling judge a site-level file, and carry that
+		// file's path as the Route rather than a page's; the check name is
+		// what distinguishes them, and it is already the stable identifier an
+		// advisor keys its guidance off. Joining those to a page would be
+		// wrong, so they are tallied against the file they are about.
 		page, ok := basenames[f.Lang+"\x00"+f.Route]
 		if !ok {
-			t.Fatalf("finding for lang=%q route=%q matches no loaded target",
-				f.Lang, f.Route)
+			if siteScoped(f.Check) {
+				page = strings.TrimPrefix(f.Route, "/")
+			} else {
+				t.Fatalf("finding for lang=%q route=%q (check %s) matches no "+
+					"loaded target, and %s is not a site-scoped check",
+					f.Lang, f.Route, f.Check, f.Check)
+			}
 		}
 		family, ok := classify(goRules, f.Message)
 		if !ok {
@@ -479,6 +532,16 @@ func normaliseGo(t *testing.T, dist, baseURL string) (tally, []outputcheck.Targe
 		got.add(defect{page: page, family: family})
 	}
 	return got, targets
+}
+
+// siteScoped names the checks whose findings are about a file rather than a
+// page, so the page-identity join above can skip them instead of failing.
+func siteScoped(check string) bool {
+	switch check {
+	case seorules.CheckSitemapValid, seorules.CheckRobotsAllows:
+		return true
+	}
+	return false
 }
 
 // relPathOf inverts loader.routeOf: the dist-relative file a Target was built
@@ -682,7 +745,7 @@ func TestPythonDifferentialJSONLDArrayCrashesPython(t *testing.T) {
 	// Organization and a valid WebSite, so the right answer is no finding at
 	// all — not a different finding.
 	if n := gotGo.count(familyJSONLDType) + gotGo.count(familyJSONLDContext) +
-		gotGo.count(familyJSONLDUnparseable) + gotGo.count(familyJSONLDNotObject); n != 0 {
+		gotGo.count(familyJSONLDUnparsable) + gotGo.count(familyJSONLDNotObject); n != 0 {
 		t.Errorf("Go reported %d structured-data finding(s) on a valid array-form "+
 			"page; it is supposed to walk the array: %v", n, gotGo)
 	}
@@ -769,10 +832,32 @@ func TestPythonDifferentialJSONLDGraphIsNotACrash(t *testing.T) {
 // (`target("/pt/pricing/", "pt", ...)`), which is not what loader.FromDir
 // produces.
 //
-// That is reported, not fixed. The assertion below pins the observed direction
-// so that a change on either side fails this test and forces the note above to
-// be rewritten rather than quietly invalidated.
-func TestPythonDifferentialHreflangResolutionDiverges(t *testing.T) {
+// FIXED, and the diagnosis above was right about both halves. `normalizeRoute`
+// now strips a bare `.html` as well as `/index.html`, and the graph is keyed on
+// (Lang, Route) via pagePath so the two identities meet. The hand-built unit
+// tests this note calls out have been moved to the shape loader.FromDir
+// actually produces.
+//
+// Two further false positives turned up once resolution worked, both found on
+// this corpus: an alternate absent from a one-language build was reported as
+// broken (8 findings on ffreis-flat, 8 on petlook-flat, 6 on flemming-flat),
+// and reciprocity compared the advertised hreflang tag against the directory
+// name, so `/pt/` advertising `pt-BR` read as one-way.
+//
+// What this test can and cannot show. Both sides now report 0 on these two
+// cases, and agreement at zero is weak evidence on its own: the Python's zero
+// is a false negative from its file-guessing — it skipped what it could not
+// resolve — while the Go's zero is the graph resolving and finding nothing
+// wrong. Those are different facts with the same number.
+//
+// So this asserts agreement, which is what the differential can see, and the
+// positive claim that resolution actually works is made where it can be:
+// TestHreflangResolvesAlternatesOnALanguagePrefixedSite builds a reciprocal
+// pair through FromZip and asserts no findings, and
+// TestHreflangStillReportsAMissingPageInACoveredSubtree asserts a genuinely
+// absent alternate is still reported. Without that second one, this agreement
+// could be bought by never resolving anything.
+func TestPythonDifferentialHreflangResolutionNowAgrees(t *testing.T) {
 	d := setUp(t)
 	for _, name := range []string{"ffreis-deployed-clean", "ffreis-flat"} {
 		t.Run(name, func(t *testing.T) {
@@ -780,24 +865,17 @@ func TestPythonDifferentialHreflangResolutionDiverges(t *testing.T) {
 			pyN := py.count(familyHreflangGraph)
 			goN := gotGo.count(familyHreflangGraph)
 
-			if pyN == goN {
-				t.Errorf("hreflang reciprocity agrees on %s (both %d). The second "+
-					"documented divergence does not reproduce here; the README's "+
-					"account needs re-checking rather than this test relaxing.",
-					name, pyN)
+			if pyN != goN {
+				t.Errorf("hreflang reciprocity disagrees on %s: python=%d go=%d. "+
+					"This was python=0 go=8 before the route identity was fixed; a "+
+					"difference reappearing means either the identity drifted again "+
+					"or a new false positive was introduced.", name, pyN, goN)
 				return
 			}
-			if goN <= pyN {
-				t.Errorf("on %s the Python reported MORE reciprocity defects than "+
-					"the Go (python=%d go=%d). That is the direction README.md "+
-					"predicts and the opposite of what was observed when this test "+
-					"was written. Re-read the note on this test before changing "+
-					"anything.", name, pyN, goN)
-				return
-			}
-			t.Logf("%s: python=%d go=%d reciprocity defect(s) — the Go reports "+
-				"alternates as unaudited that the Python resolves or skips; "+
-				"README.md predicts the reverse", name, pyN, goN)
+			t.Logf("%s: python=%d go=%d — agree. The Python's count is a false "+
+				"negative from file-guessing; the Go's is the graph resolving. See "+
+				"the note above for why agreement alone is not the whole claim.",
+				name, pyN, goN)
 		})
 	}
 }
@@ -833,53 +911,69 @@ func TestPythonDifferentialHreflangNonGraphChecksAgree(t *testing.T) {
 
 // ────────────────────────────────────────────── a gap the port did not fill ──
 
-// TestPythonDifferentialSitemapHasNoGoEquivalent records that the fifth Python
-// checker has no counterpart in pkg/seorules.
+// 05-sitemap.py was the one Python checker never ported, so its three
+// assertions had no counterpart and its families were quarantined out of the
+// comparison. It is ported now, as sitemap_valid, and this asserts the port
+// matches the Python on real output rather than merely existing.
 //
-// 05-sitemap.py asserts three things about dist/sitemap.xml: that it parses as
-// XML, that it holds at least one <loc>, and that every <loc> is absolute and
-// under the base URL. seorules.Suite registers five checks — meta_complete,
-// canonical_belongs_to_site, jsonld_valid, social_preview_asset,
-// hreflang_reciprocal — and none of them reads a sitemap. pkg/sitemap
-// *generates* sitemaps; pkg/conventions has a clean-URL rule that happens to
-// read <loc> entries, but that is a different assertion, is opt-in per site
-// through conventions.yaml, and is not in the audit suite.
-//
-// README.md's table says the five Python checkers became pkg/seorules. Four
-// did. Replacing the heredocs with `seo check` as it stands would drop the
-// fifth without anything saying so, which is the kind of silent coverage loss
-// a differential is for.
-//
-// This is asserted rather than described so that it cannot rot: the day a
-// sitemap check is added, this test fails and the note gets rewritten.
-func TestPythonDifferentialSitemapHasNoGoEquivalent(t *testing.T) {
-	// setUp's skip applies here too: without the archive there is nothing to
-	// claim an unported checker against.
-	setUp(t)
-	suite, err := seorules.Suite(seorules.Options{BaseURL: "https://example.com"})
-	if err != nil {
-		t.Fatalf("building suite: %v", err)
+// flemming-wrong-base is the case that carries the evidence: built against the
+// wrong base URL, so every sitemap entry is off-site. The Python reports 17 and
+// so does the Go.
+func TestPythonDifferentialSitemapNowAgrees(t *testing.T) {
+	d := setUp(t)
+
+	sitemapFamilies := []string{
+		familySitemapEmpty, familySitemapLoc, familySitemapOffSite, familySitemapInvalidXML,
 	}
-	var names []string
-	for _, r := range suite.Rules {
-		for _, c := range r.Checks {
-			names = append(names, c.Name())
+
+	compared, agreed := 0, 0
+	for _, name := range caseNames(d.manifest) {
+		py, gotGo := d.compare(t, name)
+		for _, family := range sitemapFamilies {
+			p, g := py.count(family), gotGo.count(family)
+			if p == 0 && g == 0 {
+				continue
+			}
+			compared++
+			if p == g {
+				agreed++
+				t.Logf("%s / %s: python=%d go=%d — agree", name, family, p, g)
+				continue
+			}
+			t.Errorf("%s / %s: python=%d go=%d — the port of 05-sitemap.py disagrees "+
+				"with the Python it replaced", name, family, p, g)
 		}
 	}
-	for _, c := range suite.Corpus {
-		names = append(names, c.Name())
+	if compared == 0 {
+		t.Fatal("no corpus case exercised a sitemap family, so this test proved nothing; " +
+			"flemming-wrong-base is supposed to be built against the wrong base URL")
 	}
-	sort.Strings(names)
-	for _, n := range names {
-		if strings.Contains(n, "sitemap") {
-			t.Fatalf("seorules now has a sitemap check (%q). The Python baseline's "+
-				"fifth checker finally has a counterpart — update this test and "+
-				"the note on it, and add the sitemap families to the equivalence "+
-				"comparison.", n)
+	t.Logf("%d of %d sitemap family comparisons agree", agreed, compared)
+}
+
+// The four GO-ONLY families must really be Go-only: the Python must report
+// none of them. If a Python checker ever grows one, the family stops being an
+// excuse and has to join the compared set — otherwise the declaration quietly
+// becomes the tolerance that hides a disagreement.
+func TestPythonDifferentialGoOnlyFamiliesAreGoOnly(t *testing.T) {
+	d := setUp(t)
+
+	goOnly := []string{
+		familySitemapNamespace, familyPageNoindex, familyCanonicalNotSelf, familyRobotsBlocks,
+	}
+	for _, name := range caseNames(d.manifest) {
+		py, gotGo := d.compare(t, name)
+		for _, family := range goOnly {
+			if n := py.count(family); n != 0 {
+				t.Errorf("%s / %s: the Python reported %d of a family declared Go-only; "+
+					"it must be compared rather than excused", name, family, n)
+			}
+			if n := gotGo.count(family); n > 0 {
+				t.Logf("%s / %s: go=%d, python=0 — the engine checks something the "+
+					"Python did not", name, family, n)
+			}
 		}
 	}
-	t.Logf("seorules checks: %s — none reads a sitemap, so 05-sitemap.py's "+
-		"three assertions are unported", strings.Join(names, ", "))
 }
 
 // ───────────────────────────────────────────────────── corpus sanity guards ──
