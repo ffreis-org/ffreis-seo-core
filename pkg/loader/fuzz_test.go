@@ -7,8 +7,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-
-	"github.com/ffreis-org/ffreis-seo-core/pkg/outputcheck"
 )
 
 // Fuzzing the product's front door.
@@ -82,8 +80,8 @@ func FuzzFromZip(f *testing.F) {
 			{"tight limits", Options{Limits: fuzzLimits}},
 			{"declared languages", Options{Langs: []string{"en", "pt"}, Limits: fuzzLimits}},
 		} {
-			targets, err := FromZip(bytes.NewReader(raw), int64(len(raw)), tc.opts)
-			assertZipResult(t, tc.label, targets, err, fuzzLimits)
+			site, err := FromZip(bytes.NewReader(raw), int64(len(raw)), tc.opts)
+			assertZipResult(t, tc.label, site, err, fuzzLimits)
 		}
 
 		// One pass under the shipped limits, because the constants the product
@@ -92,8 +90,8 @@ func FuzzFromZip(f *testing.F) {
 		// inflation under an 8 MiB per-page cap, and paying that on every
 		// execution buys nothing the tight pass has not already covered.
 		if len(raw) <= 2<<10 {
-			targets, err := FromZip(bytes.NewReader(raw), int64(len(raw)), Options{})
-			assertZipResult(t, "default limits", targets, err, DefaultLimits)
+			site, err := FromZip(bytes.NewReader(raw), int64(len(raw)), Options{})
+			assertZipResult(t, "default limits", site, err, DefaultLimits)
 		}
 
 		// Claim 2: nothing was written. The loader decompresses into memory and
@@ -103,16 +101,26 @@ func FuzzFromZip(f *testing.F) {
 	})
 }
 
-func assertZipResult(t *testing.T, label string, targets []outputcheck.Target, err error, lim Limits) {
+func assertZipResult(t *testing.T, label string, site Site, err error, lim Limits) {
 	t.Helper()
+	targets := site.Targets
 	if err != nil {
 		// A refusal must not also hand back a partial corpus: auditing the
 		// readable half of an archive that was built to escape would report on
-		// a site that is not the one submitted.
+		// a site that is not the one submitted. The sitemap is held to the
+		// same line — a refused archive that still yielded sitemap.xml would
+		// let a corpus check run against an input the loader rejected.
 		if targets != nil {
 			t.Errorf("%s: refused with %v but still returned %d targets", label, err, len(targets))
 		}
+		if site.Sitemap != nil {
+			t.Errorf("%s: refused with %v but still returned %d sitemap bytes", label, err, len(site.Sitemap))
+		}
 		return
+	}
+	// A sitemap that came back must respect the same per-file cap as a page.
+	if n := int64(len(site.Sitemap)); n > lim.MaxFileBytes {
+		t.Errorf("%s: sitemap is %d bytes, over the %d-byte cap", label, n, lim.MaxFileBytes)
 	}
 	if len(targets) == 0 {
 		t.Errorf("%s: returned no error and no pages; an archive with no HTML must report ErrNoPages", label)

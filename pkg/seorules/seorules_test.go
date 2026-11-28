@@ -360,7 +360,7 @@ func TestHreflangFindings(t *testing.T) {
 			target("/pricing/", "en", hreflangHead(bothLangs()...)),
 			target("/pricing/", "pt", hreflangHead(bothLangs("de", "https://example.com/de/pricing/")...)),
 		})
-		if !findingNaming(got, "advertises languages") {
+		if !findingNaming(got, "language(s) but") {
 			t.Errorf("got %v, want an inconsistent-set finding", got)
 		}
 	})

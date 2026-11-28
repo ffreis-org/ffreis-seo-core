@@ -1,6 +1,7 @@
 package seorules
 
 import (
+	"sort"
 	"strings"
 	"testing"
 
@@ -57,16 +58,13 @@ func FuzzCorpusChecks(f *testing.F) {
 		// different length makes the tokenizer index out of range. Quarantined
 		// so this target explores the graph rather than re-finding that.
 		// REMOVE with the fix.
-		if len(strings.ToLower(raw)) != len(raw) {
-			t.Skip("quarantined: htmlscan lowered-offset defect")
-		}
-
 		targets := decodeCorpus(raw)
 		if len(targets) > maxFuzzCorpusPages {
 			t.Skip("more than maxFuzzCorpusPages pages")
 		}
 
-		suite, err := Suite(Options{BaseURL: fuzzBaseURL})
+		opts := Options{BaseURL: fuzzBaseURL}
+		suite, err := Suite(opts)
 		if err != nil {
 			t.Fatalf("Suite refused a valid base URL: %v", err)
 		}
@@ -74,13 +72,13 @@ func FuzzCorpusChecks(f *testing.F) {
 		findings := suite.Run(targets)
 		assertFindings(t, targets, findings)
 
-		assessed := Assessed(targets)
+		assessed := Assessed(targets, opts)
 		assertAssessed(t, targets, assessed)
 
 		if again := suite.Run(targets); !sameFindings(findings, again) {
 			t.Fatalf("Suite.Run is not deterministic over %d pages", len(targets))
 		}
-		if again := Assessed(targets); strings.Join(again, ",") != strings.Join(assessed, ",") {
+		if again := Assessed(targets, opts); strings.Join(again, ",") != strings.Join(assessed, ",") {
 			t.Fatalf("Assessed is not deterministic: %v then %v", assessed, again)
 		}
 	})
@@ -107,12 +105,13 @@ func decodeCorpus(raw string) []outputcheck.Target {
 func assertFindings(t *testing.T, targets []outputcheck.Target, findings []outputcheck.Finding) {
 	t.Helper()
 
-	known := map[string]bool{
-		CheckMetaComplete:       true,
-		CheckCanonicalBelongs:   true,
-		CheckJSONLDValid:        true,
-		CheckHreflangReciprocal: true,
-		CheckSocialPreviewAsset: true,
+	// Derived from the live suite rather than listed. A hand-written list goes
+	// stale the first time a check is added, and goes stale as a *failure*
+	// here, which reads as the new check being wrong rather than this list
+	// being out of date.
+	known := map[string]bool{}
+	for _, name := range liveCheckNames(t) {
+		known[name] = true
 	}
 	// A finding is addressed to a page. One naming a route that is not in the
 	// corpus would be a report sending a reader to a page they did not submit —
@@ -160,10 +159,20 @@ func assertAssessed(t *testing.T, targets []outputcheck.Target, assessed []strin
 			if !anyPageHas(targets, "hreflang") {
 				t.Fatalf("Assessed named %s for a corpus with no hreflang attribute", name)
 			}
-		case CheckMetaComplete, CheckCanonicalBelongs, CheckSocialPreviewAsset:
+		case CheckMetaComplete, CheckCanonicalBelongs, CheckSocialPreviewAsset,
+			CheckCanonicalSelf, CheckIndexable:
 			// Every page that exists can carry these, so they always apply.
+			// Unlike hreflang and ld+json, silence and correctness are
+			// distinguishable: a page either permits indexing or forbids it,
+			// and either claims a canonical or does not.
+		case CheckSitemapValid:
+			t.Fatalf("Assessed named %s, but this fuzzer supplies no sitemap", name)
 		default:
-			t.Fatalf("Assessed named %q, which is not a check this package declares", name)
+			// Derived from the live suite rather than restated, so adding a
+			// check to the engine fails here with a useful message instead of
+			// this list silently going stale.
+			t.Fatalf("Assessed named %q, which is not one of the suite's checks %v",
+				name, liveCheckNames(t))
 		}
 	}
 }
@@ -196,4 +205,25 @@ func sameFindings(a, b []outputcheck.Finding) bool {
 		}
 	}
 	return true
+}
+
+// liveCheckNames is every check the suite actually builds, so an assertion
+// about the check set cannot drift from the engine.
+func liveCheckNames(tb testing.TB) []string {
+	tb.Helper()
+	suite, err := Suite(Options{BaseURL: fuzzBaseURL})
+	if err != nil {
+		tb.Fatal(err)
+	}
+	var names []string
+	for _, r := range suite.Rules {
+		for _, c := range r.Checks {
+			names = append(names, c.Name())
+		}
+	}
+	for _, c := range suite.Corpus {
+		names = append(names, c.Name())
+	}
+	sort.Strings(names)
+	return names
 }
