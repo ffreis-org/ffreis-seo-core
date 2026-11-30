@@ -52,7 +52,7 @@ jobs:
       contents: read
     uses: FelipeFuhr/ffreis-workflows-go/.github/workflows/go-sonar.yml@7e462f7c9dc4b224f769582878f69b433d73e7ed # v1.7.0
     with:
-      go-version: "1.25.8"
+      go-version: "1.26.11"
       working-directory: "."
     secrets:
       # Named explicitly, not inherited: the callee is under FelipeFuhr/ and this
