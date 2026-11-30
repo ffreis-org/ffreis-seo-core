@@ -32,13 +32,13 @@ jobs:
   mod-tidy:
     uses: FelipeFuhr/ffreis-workflows-go/.github/workflows/go-mod-tidy-check.yml@7e462f7c9dc4b224f769582878f69b433d73e7ed # v1.7.0
     with:
-      go-version: "1.25.8"
+      go-version: "1.26.11"
       working-directory: "."
 
   fmt:
     uses: FelipeFuhr/ffreis-workflows-go/.github/workflows/go-fmt.yml@7e462f7c9dc4b224f769582878f69b433d73e7ed # v1.7.0
     with:
-      go-version: "1.25.8"
+      go-version: "1.26.11"
       working-directory: "."
 
   lint:
@@ -51,7 +51,7 @@ jobs:
       pull-requests: read
     uses: FelipeFuhr/ffreis-workflows-go/.github/workflows/go-lint.yml@7e462f7c9dc4b224f769582878f69b433d73e7ed # v1.7.0
     with:
-      go-version: "1.25.8"
+      go-version: "1.26.11"
       working-directory: "."
 
   test:
@@ -66,7 +66,7 @@ jobs:
       id-token: write
     uses: FelipeFuhr/ffreis-workflows-go/.github/workflows/go-test.yml@7e462f7c9dc4b224f769582878f69b433d73e7ed # v1.7.0
     with:
-      go-version: "1.25.8"
+      go-version: "1.26.11"
       working-directory: "."
       run-govulncheck: false
 
@@ -82,7 +82,7 @@ jobs:
       id-token: write
     uses: FelipeFuhr/ffreis-workflows-go/.github/workflows/go-test.yml@7e462f7c9dc4b224f769582878f69b433d73e7ed # v1.7.0
     with:
-      go-version: "1.25.8"
+      go-version: "1.26.11"
       working-directory: "."
       test-tags: "integration"
       run-govulncheck: false

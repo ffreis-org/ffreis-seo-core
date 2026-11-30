@@ -41,7 +41,7 @@ jobs:
       contents: read
     uses: FelipeFuhr/ffreis-workflows-go/.github/workflows/go-cross-build-matrix.yml@7e462f7c9dc4b224f769582878f69b433d73e7ed # v1.7.0
     with:
-      go-version: "1.25.8"
+      go-version: "1.26.11"
       # PR builds linux only (both arches). The full GOOS matrix (linux/darwin/
       # windows) runs on push to main and on manual dispatch. These are
       # cross-compiles on one runner, but 6 jobs per PR iteration adds up.
