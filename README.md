@@ -10,6 +10,20 @@ seo findings --zip site.zip --base-url https://example.com --json # every findin
 seo checks                                                       # every check and its classification
 ```
 
+## Install
+
+This repo is private, so installing the CLI needs `GOPRIVATE` and a GitHub
+credential with read access to it:
+
+```bash
+GOPRIVATE="github.com/ffreis-org/*" go install github.com/ffreis-org/ffreis-seo-core/cmd/seo@v0.1.0
+```
+
+From a checkout, `make install` builds the same binary from the checked-out
+source instead of a tagged module version. See
+[`docs/INSTALL.md`](docs/INSTALL.md) for why `GOPRIVATE` is needed and how the
+git fetch itself gets authenticated, both locally and in this fleet's CI.
+
 ## Two repos
 
 This is the engine. The scoring criteria — the weights, the bands, the tier

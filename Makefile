@@ -30,7 +30,7 @@ MUTATION_THRESHOLD ?= 60
 FUZZ_PACKAGES ?= ./pkg/...
 FUZZ_TIME ?= 30s
 
-.PHONY: ci help fmt fmt-check vet lint validate build build-all test cover \
+.PHONY: ci help fmt fmt-check vet lint validate build build-all install test cover \
 	test-race coverage-gate integration-coverage-gate quality-gates \
 	mutation fuzz hook-generated-drift secrets-scan-staged \
 	lefthook-bootstrap lefthook-install lefthook-run lefthook setup \
@@ -64,6 +64,9 @@ build: ## Build all packages
 
 build-all: ## Compile all packages — required by the lefthook release tier's cross-build
 	go build -o /dev/null ./...
+
+install: ## Install the seo CLI from this checkout to $GOBIN (or GOPATH/bin)
+	go install ./cmd/seo
 
 # ── Test and coverage ────────────────────────────────────────────────────────
 
